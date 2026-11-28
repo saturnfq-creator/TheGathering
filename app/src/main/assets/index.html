@@ -454,12 +454,53 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
 .stack.is-sliding .album{will-change:transform,opacity;}
 /* Reduce per-frame paint regions around stack by never animating its global halo. */
 .stack::before{animation:none!important;will-change:auto!important;}
+
+/* v0.13: hierarchy first (song above artist) and bounded large-library UI */
+.track-menu-title strong,.track-menu-title small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.track-menu-title small{font-size:.82em;font-weight:400;margin-top:4px;color:#c9b7a4;}
+.track-title{overflow:visible!important;white-space:normal!important;line-height:1.08!important;}
+.song-title-viewport{display:block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:clip;}
+.track-title #titleInner{min-width:100%;}
+.track-title.marquee #titleInner{min-width:0;}
+.song-artist{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  margin-top:6px;font-size:.53em;font-weight:500;letter-spacing:0;color:#d7c9be;text-shadow:0 1px 8px #0007;}
+.deck-track-title{height:2.4em;}
+.deck-caption-line{height:2.4em;white-space:normal;overflow:hidden;text-overflow:clip;}
+.deck-song-title,.deck-song-artist{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.deck-song-artist{font-size:.53em;font-weight:500;letter-spacing:0;margin-top:5px;color:#d4c4b5;}
+.queue-label strong,.lib-track-info strong{font-weight:700;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.queue-label small,.lib-track-info small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#bfb5aa;}
+.library-group-tools{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 14px;}
+.library-group-tools[hidden]{display:none!important;}
+.library-group-tools span{font-size:clamp(10px,2.35cqw,12px);color:#aaa095;}
+.library-group-tools button{flex-shrink:0;border:1px solid #fff4;background:#fff1;border-radius:17px;color:#e2c9ad;padding:8px 11px;font-size:clamp(11px,2.4cqw,13px);}
+.library-config-overlay{position:absolute;inset:0;z-index:65;display:none;background:#120f0de8;align-items:flex-end;}
+.library-config-overlay.open{display:flex;}
+.library-config-sheet{display:flex;flex-direction:column;gap:11px;width:100%;height:94%;max-height:94%;border-radius:25px 25px 0 0;
+  padding:24px 6% max(14px,env(safe-area-inset-bottom));background:linear-gradient(150deg,#3a3029,#1a1917 55%,#211b18);
+  border-top:1px solid #e4ceba6b;box-shadow:0 -12px 42px #0009;min-height:0;}
+.library-config-sheet header{flex-shrink:0;}
+.library-config-sheet h2{font-size:clamp(22px,5.5cqw,28px);margin:0 0 7px;}
+.library-config-sheet p{font-size:clamp(12px,3cqw,14px);line-height:1.35;color:#bfb4a8;margin:0;}
+.library-config-tabs{display:flex;gap:8px;flex-shrink:0;}
+.config-tab{flex:1;border:1px solid #fff3;background:#ffffff10;border-radius:18px;padding:10px;color:#cfbbaa;font-size:clamp(13px,3cqw,16px);}
+.config-tab.active{background:#e3cbb52b;border-color:#e9ceb07e;color:#f3ddc7;}
+#configSearch{border:1px solid #fff3;background:#fff1;border-radius:18px;width:100%;padding:12px;color:#f7ece0;font-size:15px;flex-shrink:0;}
+.config-selection-actions{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;}
+.config-selection-actions button{border:1px solid #fff3;border-radius:15px;background:#ffffff0c;padding:8px 10px;font-size:12px;color:#d8c8b7;}
+.config-total{color:#afaa9d;font-size:12px;flex-shrink:0;}
+.config-groups{overflow-y:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:none;}
+.config-group-row{display:flex;align-items:center;gap:12px;padding:11px 3px;min-height:47px;border-bottom:1px solid #ffffff18;}
+.config-group-row input{accent-color:#dab994;width:18px;height:18px;flex-shrink:0;}
+.config-name{font-size:clamp(13px,3cqw,15px);flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.config-group-row small{font-size:12px;color:#b1a699;flex-shrink:0;}
+.config-save{background:#e1c5a7;color:#30221b;border:0;padding:14px;border-radius:18px;font-size:16px;font-weight:700;flex-shrink:0;}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
 <header class="header"><div class="eyebrow"><img class="brand-mark" src="brand_monochrome.png" alt=""/>СЕЙЧАС ИГРАЕТ</div><div class="topline"><button class="switcher" id="device">Очередь&nbsp; · &nbsp;Устройство</button><button class="queue-button" id="queueOpen" aria-label="Открыть очередь"><i></i><i></i><i></i></button></div></header>
 <div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"></div>
-<div class="track-title" id="title"><span id="titleInner">Vundabar - Alien blues</span></div>
+<div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
 <div class="deck-track-title" id="deckTitle" aria-live="off" aria-hidden="true"></div>
 <div class="timeline" id="timeline" aria-label="Перемотка"><canvas id="wave"></canvas></div>
 <button class="play" id="play" aria-label="Воспроизведение или пауза"></button>
@@ -471,10 +512,20 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
   <div id="libraryBrowse">
     <div class="library-search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input class="search-input" id="librarySearch" placeholder="Найти трек, альбом или исполнителя" autocomplete="off" aria-label="Поиск музыки"/><button id="clearSearch" aria-label="Очистить поиск" hidden>×</button></div>
     <div class="library-tabs" id="libraryTabs"><button class="lib-tab active" data-mode="albums">Альбомы</button><button class="lib-tab" data-mode="artists">Исполнители</button><button class="lib-tab" data-mode="tracks">Треки</button></div>
+    <div class="library-group-tools" id="libraryGroupTools"><span id="libraryGroupStats">Сортировка по количеству треков</span><button id="libraryManage" type="button">Выбрать группы <span aria-hidden="true">⚙</span></button></div>
     <div id="nativeLibraryList"><p class="muted">Загружаю музыку с телефона…</p></div>
   </div>
   <div class="album-detail" id="albumDetail" hidden><button class="album-back" id="albumBack">‹ Все альбомы</button><div id="albumDetailBody"></div></div>
 </div>
+<div class="library-config-overlay" id="libraryConfig" aria-hidden="true"><section class="library-config-sheet" role="dialog" aria-modal="true" aria-label="Настройка библиотеки">
+  <header><h2>Твоя коллекция</h2><p>Показывай только нужные альбомы и исполнителей. Все песни остаются в «Треках» и поиске.</p></header>
+  <div class="library-config-tabs"><button class="config-tab active" data-config-mode="albums">Альбомы</button><button class="config-tab" data-config-mode="artists">Исполнители</button></div>
+  <input id="configSearch" type="search" placeholder="Найти альбом или исполнителя" aria-label="Поиск групп" autocomplete="off"/>
+  <div class="config-selection-actions"><button id="configMulti">Только 2+ трека</button><button id="configAll">Все</button><button id="configNone">Снять выбор</button></div>
+  <div class="config-total" id="configCount">Выбрано 0</div>
+  <div class="config-groups" id="configGroups"></div>
+  <button id="configSave" class="config-save">Сохранить выбор</button>
+</section></div>
 <div class="track-menu-overlay" id="trackMenu" aria-hidden="true"><div class="track-menu-sheet" role="dialog" aria-label="Действия с треком"><div id="menuTrackHeading" class="track-menu-title"></div><button id="menuPlayNext" class="track-menu-action">Играть следующим</button><button id="menuPlayNow" class="track-menu-action">Воспроизвести сейчас</button><button id="menuClose" class="track-menu-dismiss">Отмена</button></div></div>
 <nav class="bottom-nav" id="bottomNav">
 <button class="nav-item active" data-tab="Плеер"><svg viewBox="0 0 24 24"><path d="M9 5L20 12L9 19Z" fill="currentColor" stroke="none"/></svg><span>Плеер</span></button>

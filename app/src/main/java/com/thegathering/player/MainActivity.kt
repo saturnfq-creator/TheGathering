@@ -393,24 +393,47 @@ class MainActivity : ComponentActivity() {
             } } catch (_: java.util.concurrent.RejectedExecutionException) { /* destroyed */ }
         }
 
+        /** Reorder potentially thousands of songs in one playlist operation.
+         * Never execute a moveMediaItem loop here: for a shuffled 1500-track
+         * playlist this triggered thousands of Media3 playlist edits on the
+         * main thread, leading to ANRs and WebView renderer kills.
+         * Parse JSON off the UI thread (JS bridge thread), then apply once.
+         */
         @JavascriptInterface fun reorderQueue(idsJson: String) {
+            val desired = try {
+                val array = JSONArray(idsJson)
+                if (array.length() !in 1..20_000) return
+                ArrayList<String>(array.length()).apply {
+                    for (i in 0 until array.length()) add(array.getString(i))
+                }
+            } catch (_: Exception) { return }
+            if (desired.size != desired.toSet().size) return
             withPlayer { player ->
                 if (!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return@withPlayer
-                val ids = JSONArray(idsJson)
-                if (ids.length() != player.mediaItemCount) return@withPlayer
-                val desired = (0 until ids.length()).map { ids.getString(it) }
-                val actual = (0 until player.mediaItemCount)
-                    .map { player.getMediaItemAt(it).mediaId }.toMutableList()
-                if (desired.toSet() != actual.toSet() || desired.size != desired.toSet().size) return@withPlayer
-                // moveMediaItem preserves the current playing media item and position.
-                for (i in desired.indices) {
-                    if (actual[i] == desired[i]) continue
-                    val oldIndex = actual.indexOf(desired[i])
-                    if (oldIndex < 0) return@withPlayer
-                    player.moveMediaItem(oldIndex, i)
-                    actual.removeAt(oldIndex)
-                    actual.add(i, desired[i])
+                val count = player.mediaItemCount
+                if (desired.size != count || count == 0) return@withPlayer
+                val byId = HashMap<String, MediaItem>(count * 2)
+                val oldIds = ArrayList<String>(count)
+                for (i in 0 until count) {
+                    val item = player.getMediaItemAt(i)
+                    if (byId.put(item.mediaId, item) != null) return@withPlayer
+                    oldIds.add(item.mediaId)
                 }
+                if (oldIds == desired) return@withPlayer
+                if (!byId.keys.containsAll(desired)) return@withPlayer
+                val reordered = ArrayList<MediaItem>(count)
+                for (id in desired) reordered.add(byId[id] ?: return@withPlayer)
+
+                val currentId = player.currentMediaItem?.mediaId ?: return@withPlayer
+                val newCurrentIndex = desired.indexOf(currentId)
+                if (newCurrentIndex < 0) return@withPlayer
+                val savedPosition = player.currentPosition.coerceAtLeast(0L)
+                val wasPlayWhenReady = player.playWhenReady
+                // One playlist replacement instead of O(N^2) Media3 moves.
+                // Explicitly retain current song and playback position.
+                player.setMediaItems(reordered, newCurrentIndex, savedPosition)
+                player.prepare()
+                player.playWhenReady = wasPlayWhenReady
                 publishPlayerState()
             }
         }

@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.12: continuous deck-to-player handoff and compositor-only horizontal gestures.
+// The Gathering 0.13: large-library stability, atomic queue reorder, configurable groups.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
 const $ = selector => document.querySelector(selector);
@@ -33,6 +33,17 @@ let lastNativeState = null;
 let currentPosition = 0;
 let history = [];
 let libraryMode = 'albums';
+let libraryGroupCache = Object.create(null);
+let libraryLoaded = false;
+const LIBRARY_PREF_KEY = 'tg.library.visibility.v1';
+let librarySelections = {albums:null,artists:null};
+let hasLibraryPrefs = false;
+let libraryConfigMode = 'albums';
+let libraryConfigShown = 60;
+let editingVisibility = {albums:new Set(), artists:new Set()};
+try {const saved=JSON.parse(localStorage.getItem(LIBRARY_PREF_KEY) || 'null');
+  if(saved && Array.isArray(saved.albums) && Array.isArray(saved.artists)){librarySelections=saved;hasLibraryPrefs=true;}
+}catch(_){}
 let searchTerm = '';
 let stackAnimating = false;
 let scrub = null;
@@ -130,7 +141,8 @@ function updateTimes(now = performance.now()) {
 function updatePlayerChrome(deferOverflow=false) {
   const t = track();if (!t) return;
   const label = $('#titleInner');
-  label.textContent = t.artist + ' - ' + t.title;
+  label.textContent = t.title;
+  $('#titleArtist').textContent = t.artist;
   $('#title').classList.remove('marquee');
   label.style.removeProperty('--title-overflow');
   if (titleMeasureFrame) cancelAnimationFrame(titleMeasureFrame);
@@ -430,7 +442,7 @@ function paintDeckTitle(depth){
     const node=document.createElement('span');
     node.className='deck-caption-line';
     node.dataset.offset=String(offset);
-    node.textContent=t.artist+' — '+t.title;
+    node.innerHTML='<strong class="deck-song-title">'+esc(t.title)+'</strong><small class="deck-song-artist">'+esc(t.artist)+'</small>';
     deckLabelNodes.set(offset,node);
     fragment.append(node);
   }
@@ -717,8 +729,8 @@ function queueItem(t, isCurrent = false) {
   row.className = 'queue-item' + (isCurrent ? ' queue-current' : '');
   row.dataset.id = String(t.id);
   row.innerHTML = '<div class="queue-cover">' + art(t) + '</div>' +
-    '<div class="queue-label"><strong>' + esc(t.artist + ' — ' + t.title) +
-    '</strong><small>' + esc(t.album || '') + ' · ' + fmt(t.duration) + '</small></div>' +
+    '<div class="queue-label"><strong>' + esc(t.title) +
+    '</strong><small>' + esc(t.artist) + '</small></div>' +
     (isCurrent ? '<span class="queue-playing">◖))</span>' : '<span class="handle" aria-label="Перетащить для изменения порядка">≡</span>');
   if (!isCurrent) row.querySelector('.queue-label').addEventListener('click', () => {
     choose(t.id,1);
@@ -761,6 +773,7 @@ function refreshStackForQueue() {
 function syncQueueToNative() {
   if(!native || !nativeQueueReady || !track()?.uri)return;
   const ids=order.filter(id=>!!track(id)?.uri);
+  // Native 0.13 performs ONE atomic playlist replacement, never 1500 moves.
   native.reorderQueue(JSON.stringify(ids));
 }
 function putNext(id) {
@@ -817,8 +830,9 @@ function playEntireAlbum(ids) {
 }
 function commitUpcomingOrder(future,options={}) {
   const expected=upcomingIds();
+  const expectedSet=new Set(expected);
   if(future.length!==expected.length || new Set(future).size!==expected.length ||
-    future.some(id=>!expected.includes(id)))return false;
+    future.some(id=>!expectedSet.has(id)))return false;
   if(future.every((id,i)=>id===expected[i]))return false;
   order=[String(current),...future];
   // The visible list already has the correct DOM order after a drag.
@@ -1070,7 +1084,8 @@ function shuffleUpcoming(){
     const original=shuffleReferenceOrder||[];
     const live=new Set(order.map(String));
     const reference=original.filter(id=>live.has(id));
-    const untracked=order.filter(id=>!reference.includes(id));
+    const referenced=new Set(reference);
+    const untracked=order.filter(id=>!referenced.has(id));
     const restored=[...reference,...untracked];
     const position=restored.indexOf(String(current));
     const rotated=position>=0
@@ -1435,8 +1450,8 @@ function libraryRow(t) {
   const row=document.createElement('div');row.className='library-row';
   row.dataset.id=String(t.id);
   const main=document.createElement('button');main.className='lib-row-main';
-  main.innerHTML='<span class="lib-cover">'+art(t)+'</span><span class="lib-track-info"><strong>'+esc(t.artist+' — '+t.title)+
-    '</strong><small>'+esc(t.album||'Без альбома')+' · '+fmt(t.duration)+'</small></span>';
+  main.innerHTML='<span class="lib-cover">'+art(t)+'</span><span class="lib-track-info"><strong>'+esc(t.title)+
+    '</strong><small>'+esc(t.artist)+'</small></span>';
   main.onclick=()=>choose(t.id,1);
   const menu=document.createElement('button');menu.className='lib-more';menu.type='button';
   menu.setAttribute('aria-label','Действия с треком '+t.title);menu.textContent='⋮';
@@ -1467,21 +1482,105 @@ function syncLibraryPlayingMarkers(){
     tile.classList.toggle('is-current-album',tile.dataset.albumKey===playingAlbum);
   });
 }
-function albumKey(t){return Number(t.albumId)>0?'album:'+t.albumId:'fallback:'+t.artist+'::'+(t.album||'Без альбома');}
+function albumKey(t){
+  const title=String(t.album||'').trim();
+  if(!title || /^(?:без альбома|unknown album|<unknown>|неизвестный альбом)$/i.test(title))return 'single:'+t.id;
+  return Number(t.albumId)>0?'album:'+t.albumId:'fallback:'+t.artist+'::'+title;
+}
+function groupKey(mode,t){return mode==='albums'?albumKey(t):String(t.artist||'Неизвестный исполнитель');}
 function groupLibrary(mode) {
+  if(libraryGroupCache[mode])return libraryGroupCache[mode];
   const groups=new Map();
   for(const t of tracks){
     if(!t.uri&&!t.url)continue;
-    const key=mode==='albums'?albumKey(t):t.artist;
+    const key=groupKey(mode,t);
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(t);
   }
   const output=[...groups.values()];
   const collator=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
-  output.sort((a,b)=>collator.compare(mode==='albums'?(a[0].album||'Без альбома'):a[0].artist,
+  output.sort((a,b)=>b.length-a.length||collator.compare(
+    mode==='albums'?(a[0].album||'Без альбома'):a[0].artist,
     mode==='albums'?(b[0].album||'Без альбома'):b[0].artist));
+  libraryGroupCache[mode]=output;
   return output;
 }
+function prepareVisibility(){
+  for(const mode of ['albums','artists']){
+    if(librarySelections[mode]===null){
+      // The first-run selection starts with multi-track groups, but users can
+      // explicitly enable single-track albums/artists in the configurator.
+      librarySelections[mode]=groupLibrary(mode).filter(g=>g.length>1).map(g=>groupKey(mode,g[0]));
+    }
+  }
+}
+function visibleGroups(mode){
+  prepareVisibility();
+  const keys=new Set(librarySelections[mode]);
+  return groupLibrary(mode).filter(g=>keys.has(groupKey(mode,g[0])));
+}
+function openLibraryConfig(force=false){
+  if(!libraryLoaded || !tracks.some(t=>t.uri||t.url))return;
+  if(!force && hasLibraryPrefs)return;
+  prepareVisibility();
+  editingVisibility={albums:new Set(librarySelections.albums),artists:new Set(librarySelections.artists)};
+  libraryConfigMode=libraryMode==='artists'?'artists':'albums';
+  libraryConfigShown=60;
+  $('#libraryConfig').classList.add('open');
+  $('#libraryConfig').setAttribute('aria-hidden','false');
+  $('#configSearch').value='';
+  renderLibraryConfig();
+}
+function closeLibraryConfig(save=true){
+  if(save){
+    librarySelections={albums:[...editingVisibility.albums],artists:[...editingVisibility.artists]};
+    try{localStorage.setItem(LIBRARY_PREF_KEY,JSON.stringify(librarySelections));}catch(_){}
+    hasLibraryPrefs=true;
+  }
+  $('#libraryConfig').classList.remove('open');
+  $('#libraryConfig').setAttribute('aria-hidden','true');
+  if(save && $('#libraryPanel').classList.contains('open'))renderNativeLibrary(libraryMode);
+}
+function renderLibraryConfig(){
+  const mode=libraryConfigMode, all=groupLibrary(mode);
+  const term=$('#configSearch').value.trim().toLocaleLowerCase('ru');
+  const groups=term?all.filter(g=>(mode==='albums'?(g[0].album||'Без альбома'):g[0].artist).toLocaleLowerCase('ru').includes(term)):all;
+  document.querySelectorAll('.config-tab').forEach(button=>button.classList.toggle('active',button.dataset.configMode===mode));
+  const list=$('#configGroups');list.replaceChildren();
+  const fragment=document.createDocumentFragment(), selected=editingVisibility[mode];
+  for(const g of groups.slice(0,libraryConfigShown)){
+    const key=groupKey(mode,g[0]);
+    const label=document.createElement('label');label.className='config-group-row';
+    const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=selected.has(key);
+    checkbox.addEventListener('change',()=>{if(checkbox.checked)selected.add(key);else selected.delete(key);updateConfigCount();});
+    const name=document.createElement('span');name.className='config-name';
+    name.textContent=mode==='albums'?(g[0].album||'Без альбома'):g[0].artist;
+    const count=document.createElement('small');count.textContent=g.length+' тр.';
+    label.append(checkbox,name,count);fragment.append(label);
+  }
+  list.append(fragment);
+  if(groups.length>libraryConfigShown){
+    const more=document.createElement('button');more.className='queue-more';
+    more.textContent='Показать ещё ('+(groups.length-libraryConfigShown)+')';
+    more.onclick=()=>{libraryConfigShown+=60;renderLibraryConfig();};list.append(more);
+  }
+  updateConfigCount();
+}
+function updateConfigCount(){
+  const groups=groupLibrary(libraryConfigMode);
+  $('#configCount').textContent='Выбрано '+editingVisibility[libraryConfigMode].size+' из '+groups.length;
+}
+document.querySelectorAll('.config-tab').forEach(button=>button.addEventListener('click',()=>{
+  libraryConfigMode=button.dataset.configMode;libraryConfigShown=60;$('#configSearch').value='';renderLibraryConfig();
+}));
+$('#configSearch').addEventListener('input',()=>{libraryConfigShown=60;renderLibraryConfig();});
+$('#configMulti').onclick=()=>{editingVisibility[libraryConfigMode]=new Set(groupLibrary(libraryConfigMode)
+  .filter(g=>g.length>1).map(g=>groupKey(libraryConfigMode,g[0])));renderLibraryConfig();};
+$('#configAll').onclick=()=>{editingVisibility[libraryConfigMode]=new Set(groupLibrary(libraryConfigMode)
+  .map(g=>groupKey(libraryConfigMode,g[0])));renderLibraryConfig();};
+$('#configNone').onclick=()=>{editingVisibility[libraryConfigMode].clear();renderLibraryConfig();};
+$('#configSave').onclick=()=>closeLibraryConfig(true);
+$('#libraryManage').onclick=()=>openLibraryConfig(true);
 function createAlbumTile(items) {
   const t=items[0];
   const tile=document.createElement('button');tile.className='album-tile';tile.type='button';
@@ -1523,7 +1622,7 @@ function openAlbum(items) {
   nextButton.textContent='＋ Играть следующим';nextButton.onclick=()=>moveAlbumNext(songs.map(x=>x.id));
   actions.append(play,nextButton);
   const list=document.createElement('div');list.className='album-tracks';
-  songs.forEach(song=>list.append(libraryRow(song)));
+  appendBatched(list,songs,libraryRow,65);
   root.append(hero,actions,list);
   $('#libraryPanel').scrollTop=0;
 }
@@ -1532,19 +1631,21 @@ function renderSearchMatches() {
   const box=$('#nativeLibraryList');box.replaceChildren();
   const term=searchTerm.trim().toLocaleLowerCase('ru');
   $('#libraryTabs').hidden=!!term;
+  $('#libraryGroupTools').hidden=!!term||libraryMode==='tracks';
   if(!term){renderNativeLibrary(libraryMode);return;}
   const matches=tracks.filter(t=>(t.uri||t.url)&&((t.title||'')+' '+(t.artist||'')+' '+(t.album||''))
     .toLocaleLowerCase('ru').includes(term));
   if(!matches.length){box.innerHTML='<p class="muted">Ничего не найдено. Попробуй другой запрос.</p>';return;}
   const header=document.createElement('p');header.className='muted';
   header.textContent='Найдено треков: '+matches.length;box.append(header);
-  appendBatched(box,matches,t=>libraryRow(t),90);
+  appendBatched(box,matches,t=>libraryRow(t),65);
 }
 function renderNativeLibrary(mode=libraryMode) {
   libraryMode=mode;
   $('#panelHeading').textContent='Библиотека';
   if(activeAlbumKey)closeAlbum();
   $('#libraryTabs').hidden=!!searchTerm.trim();
+  $('#libraryGroupTools').hidden=!!searchTerm.trim()||mode==='tracks';
   document.querySelectorAll('.lib-tab').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
   if(searchTerm.trim()){renderSearchMatches();return;}
   const box=$('#nativeLibraryList');box.replaceChildren();
@@ -1552,12 +1653,13 @@ function renderNativeLibrary(mode=libraryMode) {
   if(!available.length){box.innerHTML='<p class="muted">Музыка не найдена. Проверь разрешение на аудиофайлы.</p>';return;}
   if(mode==='tracks'){
     const sorted=[...available].sort((a,b)=>(a.artist+' '+a.title).localeCompare(b.artist+' '+b.title,'ru'));
-    appendBatched(box,sorted,libraryRow,90);return;
+    appendBatched(box,sorted,libraryRow,65);return;
   }
-  const groups=groupLibrary(mode);
+  const groups=visibleGroups(mode);
+  $('#libraryGroupStats').textContent='Показано '+groups.length+' из '+groupLibrary(mode).length;
   if(mode==='albums'){
     const grid=document.createElement('div');grid.className='album-grid';box.append(grid);
-    appendBatched(grid,groups,createAlbumTile,72);return;
+    appendBatched(grid,groups,createAlbumTile,30);return;
   }
   // Artists keep their collapsible track lists; albums are always two-column tiles.
   appendBatched(box,groups,items=>{
@@ -1570,16 +1672,16 @@ function renderNativeLibrary(mode=libraryMode) {
     details.append(header,list);
     details.addEventListener('toggle',()=>{
       if(details.open && !list.childElementCount){
-        sortAlbumItems(items).forEach(t=>list.append(libraryRow(t)));
+        appendBatched(list,sortAlbumItems(items),libraryRow,65);
       }
     });
     return details;
-  },70);
+  },30);
 }
 function openTrackMenu(id){
   const t=track(id);if(!t)return;
   trackMenuId=String(id);
-  $('#menuTrackHeading').textContent=t.artist+' — '+t.title;
+  $('#menuTrackHeading').innerHTML='<strong>'+esc(t.title)+'</strong><small>'+esc(t.artist)+'</small>';
   $('#trackMenu').classList.add('open');
   $('#trackMenu').setAttribute('aria-hidden','false');
 }
@@ -1595,6 +1697,7 @@ function closeLibrary(){
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.tab==='Плеер'));
 }
 function appNavigateBack(){
+  if($('#libraryConfig').classList.contains('open')){closeLibraryConfig(true);return true;}
   if($('#trackMenu').classList.contains('open')){closeTrackMenu();return true;}
   if(sheetStage!=='closed'){setQueueSheet('closed');return true;}
   if(activeAlbumKey){closeAlbum();return true;}
@@ -1610,6 +1713,7 @@ document.querySelectorAll('.nav-item').forEach(button=>button.addEventListener('
     document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b===button));
     $('#libraryPanel').classList.add('open');
     renderNativeLibrary();
+    if(libraryLoaded && !hasLibraryPrefs)openLibraryConfig();
   }else if(tab==='Плеер')closeLibrary();
   else toast('Настройки появятся в следующей версии');
 }));
@@ -1629,6 +1733,7 @@ function nativeLibraryLoaded(items) {
     toast('Не найдены аудиофайлы — проверь разрешение');
     return;
   }
+  libraryGroupCache=Object.create(null);libraryLoaded=true;
   tracks = items.map(item=>({
     id:String(item.id),title:item.title||'Без названия',artist:item.artist||'Неизвестный исполнитель',
     album:item.album||'Без альбома',albumId:item.albumId,trackNumber:Number(item.trackNumber)||0,
@@ -1652,6 +1757,7 @@ function nativeLibraryLoaded(items) {
     else renderNativeLibrary();
   }
   if (lastNativeState) nativePlaybackState(lastNativeState);
+  if($('#libraryPanel').classList.contains('open') && !hasLibraryPrefs)openLibraryConfig();
   toast('Найдено треков: '+tracks.length);
 }
 window.nativeLibraryLoaded=nativeLibraryLoaded;
@@ -1684,7 +1790,7 @@ $('#files').onchange=async event=>{
     const url=URL.createObjectURL(file),meta=await readID3(file);
     const t={id,title:meta.title||title,artist:meta.artist||artist,album:meta.album||'Без альбома',
       cover:meta.cover||'',duration:0,url,colors:DEFAULT_COLORS};
-    tracks.push(t);lookup.set(id,t);order.push(id);
+    tracks.push(t);lookup.set(id,t);order.push(id);libraryGroupCache=Object.create(null);
     const probe=document.createElement('audio');probe.preload='metadata';probe.src=url;
     probe.onloadedmetadata=()=>{t.duration=Number.isFinite(probe.duration)?probe.duration:0;probe.removeAttribute('src');probe.load();};
     probe.onerror=()=>{probe.removeAttribute('src');};

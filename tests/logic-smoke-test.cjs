@@ -165,3 +165,33 @@ assert(!html.includes('id="add"'));
 assert(java.includes('fun isLowRamDevice()'));
 assert(!code.includes("classList.add('shuffle-pulse')"));
 console.log('PASS v0.11: deferred glow, transparent timeline, full library background, no +, no shuffle spin, low RAM mode');
+
+// v0.13: a 1500-song Shuffle must send ONE native command, not O(N^2)
+// incremental native moves. This CI test does not require a browser or SDK.
+vm.runInContext(`
+  tracks=Array.from({length:1500},(_,i)=>({id:'big'+i,uri:'content://media/audio/'+i,
+    title:'Song '+i,artist:i<1000?'Solo '+i:'Band '+Math.floor((i-1000)/50),
+    album:i<1000?'Single '+i:'Album '+Math.floor((i-1000)/50),
+    albumId:i<1000?String(10000+i):String(100+Math.floor((i-1000)/50)),
+    duration:200,colors:DEFAULT_COLORS}));
+  lookup=new Map(tracks.map(t=>[t.id,t]));order=tracks.map(t=>t.id);
+  current=order[0];libraryGroupCache=Object.create(null);nativeQueueReady=true;
+  resetShuffleMode();renderQueue=()=>{};
+`,sandbox);
+assert.equal(expr('groupLibrary("albums")[0].length'),50);
+assert.equal(expr('visibleGroups("albums").length'),10);
+const beforeLarge=Date.now();
+calls.length=0;
+assert.equal(expr('shuffleUpcoming()'),true);
+assert.equal(calls.length,1);
+assert.equal(calls[0][0],'reorderQueue');
+assert.equal(JSON.parse(calls[0][1]).length,1500);
+assert.equal(expr('shuffleUpcoming()'),true);
+assert.equal(calls.length,2);
+assert.equal(JSON.parse(calls[1][1]).length,1500);
+assert(Date.now()-beforeLarge<5000);
+const nativeReorder=java.slice(java.indexOf('fun reorderQueue('),java.indexOf('override fun onResume()'));
+assert(nativeReorder.includes('player.setMediaItems(reordered'));
+assert(!nativeReorder.includes('player.moveMediaItem('));
+assert(html.includes('id="libraryConfig"')&&html.includes('id="titleArtist"'));
+console.log('PASS v0.13: 1500 tracks, sorted grouping, atomic native Shuffle contract, two-line title');
