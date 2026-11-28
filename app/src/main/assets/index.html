@@ -495,6 +495,54 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
 .config-name{font-size:clamp(13px,3cqw,15px);flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
 .config-group-row small{font-size:12px;color:#b1a699;flex-shrink:0;}
 .config-save{background:#e1c5a7;color:#30221b;border:0;padding:14px;border-radius:18px;font-size:16px;font-weight:700;flex-shrink:0;}
+
+/* v0.14: opaque, deterministic horizontal cover compositing. No two artwork
+   bitmaps may alpha-blend on top of the active one while sliding. */
+.album.back1,.album.back2,.album.back3,.album.back4{opacity:1!important;filter:none!important;mask-image:none!important;-webkit-mask-image:none!important;}
+.album.back3{z-index:2;transform:translate3d(0,-20%,0) scale(.85);pointer-events:none;}
+.album.back4{z-index:1;transform:translate3d(0,-24%,0) scale(.80);pointer-events:none;}
+.album.back2{z-index:3;transform:translate3d(0,-15%,0) scale(.90);}
+.album.back1{z-index:4;transform:translate3d(0,-8%,0) scale(.95);}
+.album.front{z-index:5;opacity:1!important;}
+.album.prev-card{z-index:6;opacity:0;transform:translate3d(-105%,0,0) rotate(-8deg) scale(.94);}
+.album.leaving-left{z-index:7;opacity:1!important;transform:translate3d(-114%,0,0) rotate(-8deg) scale(.94);pointer-events:none;}
+.album.back1>.cover-image::after{opacity:.26;}
+.album.back2>.cover-image::after{opacity:.40;}
+.album.back3>.cover-image::after{opacity:.54;}
+.album.back4>.cover-image::after{opacity:.65;}
+/* Recycling cards must remain invisible until their new artwork is assigned. */
+.album.recycle{opacity:0!important;}
+/* Back cards have their own dark overlay instead of being translucent. */
+.stack.is-sliding .album:not(.recycle){transition-property:transform!important;}
+.stack.is-sliding .album.front,.stack.is-sliding .album.back1,
+.stack.is-sliding .album.back2,.stack.is-sliding .album.back3,
+.stack.is-sliding .album.back4,.stack.is-sliding .album.leaving-left{opacity:1!important;}
+/* All five covers are already present at rest, and reused by depth browsing. */
+.stack.deck-mode .album.deck-card{opacity:1;}
+.stack.deck-mode .album.deck-card>.cover-image::after{opacity:0;}
+.stack.deck-mode .album.deck-card>.deck-veil{transition:opacity 240ms ease;}
+/* Multi-selection and reversible hidden tracks: no native Android file removal. */
+.track-selection-bar,.library-track-tools{position:relative;display:flex;align-items:center;gap:10px;
+  padding:10px 11px;margin:8px 0;border:1px solid #e2c9ae35;border-radius:17px;
+  background:linear-gradient(150deg,#aa937a18,#ffffff06);}
+.track-selection-bar[hidden],.library-track-tools[hidden],.track-batch-menu[hidden]{display:none!important;}
+.track-selection-bar span,.library-track-tools span{font-size:12px;color:#e0cbb8;flex:1;}
+.track-selection-bar button,.library-track-tools button,.restore-track{
+  border:1px solid #e2c9ae55;border-radius:13px;background:#ffffff0d;
+  padding:8px 12px;color:#f4dfc4;font-size:13px;}
+.track-selection-bar #trackSelectionMore{font-size:24px;line-height:1;padding:6px 14px;}
+.track-batch-menu{position:absolute;z-index:41;top:calc(100% + 5px);right:6px;
+  padding:7px;background:#28211e;border:1px solid #ffffff43;border-radius:15px;
+  box-shadow:0 16px 30px #0008;}
+.track-batch-menu button{white-space:nowrap;background:#8f624338;}
+.library-row.selected-for-hide{background:#c49d7142!important;border-radius:14px;
+  box-shadow:inset 0 0 0 1px #e9caa68c;}
+.lib-row-main{touch-action:pan-y;-webkit-touch-callout:none;user-select:none;}
+.config-cover{width:44px;height:44px;flex:0 0 44px;position:relative;overflow:hidden;
+  border-radius:11px;background:linear-gradient(145deg,#795d53,#322925);}
+.config-cover .art,.config-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.config-cover .art span{font-size:20px;}
+.config-group-row{min-height:61px;}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
@@ -512,6 +560,18 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
   <div id="libraryBrowse">
     <div class="library-search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input class="search-input" id="librarySearch" placeholder="Найти трек, альбом или исполнителя" autocomplete="off" aria-label="Поиск музыки"/><button id="clearSearch" aria-label="Очистить поиск" hidden>×</button></div>
     <div class="library-tabs" id="libraryTabs"><button class="lib-tab active" data-mode="albums">Альбомы</button><button class="lib-tab" data-mode="artists">Исполнители</button><button class="lib-tab" data-mode="tracks">Треки</button></div>
+    <div class="track-selection-bar" id="trackSelectionBar" hidden>
+      <button type="button" id="trackSelectionCancel" aria-label="Отменить выбор">×</button>
+      <span id="trackSelectionCount">Выбрано: 0</span>
+      <button type="button" id="trackSelectionMore" aria-label="Действия с выбранными">⋮</button>
+      <div class="track-batch-menu" id="trackBatchMenu" hidden>
+        <button type="button" id="trackSelectionHide">Скрыть выбранные треки</button>
+      </div>
+    </div>
+    <div class="library-track-tools" id="libraryTrackTools" hidden>
+      <span>Зажми трек для выбора нескольких</span>
+      <button type="button" id="libraryHiddenToggle">Скрытые (0)</button>
+    </div>
     <div class="library-group-tools" id="libraryGroupTools"><span id="libraryGroupStats">Сортировка по количеству треков</span><button id="libraryManage" type="button">Выбрать группы <span aria-hidden="true">⚙</span></button></div>
     <div id="nativeLibraryList"><p class="muted">Загружаю музыку с телефона…</p></div>
   </div>

@@ -399,6 +399,53 @@ class MainActivity : ComponentActivity() {
          * main thread, leading to ANRs and WebView renderer kills.
          * Parse JSON off the UI thread (JS bridge thread), then apply once.
          */
+        @JavascriptInterface fun clearVisibleQueue() {
+            withPlayer { player ->
+                if(player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)){
+                    player.stop()
+                    player.clearMediaItems()
+                    publishPlayerState()
+                }
+            }
+        }
+
+        /** Apply a hidden-track filter to the *actual* playback queue.
+         * Parse the new playlist off the main thread (JavaScript bridge), then
+         * perform a single Media3 transaction, preserving playback position
+         * when the same song remains selected. Never delete audio files. */
+        @JavascriptInterface fun replaceVisibleQueue(playlistJson: String, selectedId: String) {
+            val parsed = try {
+                val input = JSONArray(playlistJson)
+                if(input.length() !in 1..20_000)return
+                val items = ArrayList<MediaItem>(input.length())
+                for(i in 0 until input.length()) {
+                    val t=input.getJSONObject(i)
+                    val uri=t.optString("uri")
+                    if(!uri.startsWith("content://"))continue
+                    items.add(MediaItem.Builder().setMediaId(t.optString("id"))
+                        .setUri(uri)
+                        .setMediaMetadata(MediaMetadata.Builder()
+                            .setTitle(t.optString("title", "Без названия"))
+                            .setArtist(t.optString("artist", ""))
+                            .setAlbumTitle(t.optString("album", ""))
+                            .build()).build())
+                }
+                items
+            } catch (_: Exception){return}
+            if(parsed.isEmpty())return
+            withPlayer { player ->
+                if(!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS))return@withPlayer
+                val next=parsed.indexOfFirst{it.mediaId==selectedId}.coerceAtLeast(0)
+                val keepPosition=player.currentMediaItem?.mediaId==parsed[next].mediaId
+                val position=if(keepPosition)player.currentPosition.coerceAtLeast(0L)else 0L
+                val shouldPlay=player.playWhenReady
+                player.setMediaItems(parsed,next,position)
+                player.prepare()
+                player.playWhenReady=shouldPlay
+                publishPlayerState()
+            }
+        }
+
         @JavascriptInterface fun reorderQueue(idsJson: String) {
             val desired = try {
                 val array = JSONArray(idsJson)

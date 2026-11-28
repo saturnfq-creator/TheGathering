@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.13: large-library stability, atomic queue reorder, configurable groups.
+// The Gathering 0.14: opaque swipes, five visible covers, hideable songs, atomic queue reorder, configurable groups.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
 const $ = selector => document.querySelector(selector);
@@ -22,6 +22,21 @@ let tracks = [
   {id:'demo:4',title:'Space Song',artist:'Beach House',album:'',duration:320,colors:['#a47cba','#696b9a']},
   {id:'demo:5',title:'Chamber of Reflection',artist:'Mac DeMarco',album:'',duration:231,colors:['#b9a778','#668a8b']}
 ];
+// Hidden tracks are removed from every app view and from the native playback
+// playlist, but never deleted from Android MediaStore. Persist by URI where possible.
+const HIDDEN_TRACKS_KEY='tg.library.hiddenTracks.v1';
+let hiddenTrackKeys=new Set();
+try {const persisted=JSON.parse(localStorage.getItem(HIDDEN_TRACKS_KEY)||'[]');
+  if(Array.isArray(persisted))hiddenTrackKeys=new Set(persisted.filter(x=>typeof x==='string'));}catch(_){}
+let allTracks=tracks;
+let selectingTracks=false;
+let selectedTrackIds=new Set();
+let suppressLongClickId=null;
+let hiddenView=false;
+let hiddenQueueSyncPending=false;
+function persistentTrackKey(t){return t?.uri || ('id:'+String(t?.id));}
+function isHiddenTrack(t){return hiddenTrackKeys.has(persistentTrackKey(t));}
+function persistHiddenTracks(){try{localStorage.setItem(HIDDEN_TRACKS_KEY,JSON.stringify([...hiddenTrackKeys]));}catch(_){}}
 let lookup = new Map(tracks.map(t => [String(t.id), t]));
 let order = tracks.map(t => String(t.id));
 let current = order[0];
@@ -376,33 +391,28 @@ function leaveDeckMode(){
 function restorePlayingCover(){
   if(!deckMode)return;
   stopDeckMotion();
-  const n=order.length,p=index(), stack=$('#stack');
-  const ids=[0,1,2].map(offset=>order[(p+offset)%n]);
+  const n=order.length,p=index(),stack=$('#stack');
+  const ids=Array.from({length:5},(_,offset)=>order[(p+offset)%n]);
   const cards=ids.map((id,offset)=>{
     const existing=deckCards.get(offset);
     return existing?.dataset.id===String(id)?existing:makeStackCard(id,'deck-card');
   });
   const oldPrev=stackCards?.prev;
-  const previousId=order[(p-1+n)%n];
-  const prevCard=oldPrev?.dataset.id===String(previousId)?oldPrev:makeStackCard(previousId,'prev-card');
-  // The approaching front image is already fully undimmed by paintDeck().
-  // Do NOT detach/reinsert the actual front image: WebView can discard a
-  // texture and flash or block when a decoded artwork is reparented.
-  for(const [offset,card] of deckCards){if(offset>2)card.remove();}
-  if(!prevCard.isConnected)stack.appendChild(prevCard);
+  const prevId=order[(p-1+n)%n];
+  const prev=oldPrev?.dataset.id===String(prevId)?oldPrev:makeStackCard(prevId,'prev-card');
+  for(const [offset,card] of deckCards){if(offset>4)card.remove();}
+  if(!prev.isConnected)stack.appendChild(prev);
   deckMode=false;deckDepth=0;deckPaintDepth=0;
-  // Stop title transitions under the deck CSS before leaving browse mode.
   clearDeckTitles(true);
-  stack.classList.remove('deck-mode','depth-drag');
-  ['back2','back1','front'].forEach((role,i)=>setCardRole(cards[2-i],role));
-  setCardRole(prevCard,'prev-card',true);
-  stackCards={back2:cards[2],back1:cards[1],front:cards[0],prev:prevCard};
+  stack.classList.remove('deck-mode','depth-drag','is-sliding');
+  for(let i=4;i>=0;i--)setCardRole(cards[i],i===0?'front':'back'+i);
+  setCardRole(prev,'prev-card',true);
+  stackCards={front:cards[0],back1:cards[1],back2:cards[2],back3:cards[3],back4:cards[4],prev};
   deckCards.clear();
-  // Bright travelling rim only after the sheet settles. The card itself
-  // already has full brightness, so this is never a sudden image flash.
   wakeCoverGlow(160);
-  requestAnimationFrame(()=>{if(prevCard.isConnected)prevCard.classList.remove('recycle');});
+  requestAnimationFrame(()=>{if(prev.isConnected)prev.classList.remove('recycle');});
 }
+
 function enterDeckMode(){
   if(deckMode)return true;
   if(stackAnimating||order.length<2||!stackCards)return false;
@@ -410,8 +420,8 @@ function enterDeckMode(){
   deckCards=new Map();
   const stack=$('#stack');stack.classList.add('deck-mode');
   $('#deckTitle').setAttribute('aria-hidden','false');
-  // Reuse the decoded images of the three existing layers. No flash on entry.
-  [stackCards.front,stackCards.back1,stackCards.back2].forEach((card,i)=>{
+  // Reuse five already-decoded layers so browsing starts without extra cards flashing in.
+  [stackCards.front,stackCards.back1,stackCards.back2,stackCards.back3,stackCards.back4].forEach((card,i)=>{
     if(i>=order.length)return;
     card.className='album deck-card';
     card.dataset.offset=String(i);
@@ -463,7 +473,7 @@ function paintDeck(depth,isDragging){
   stack.classList.toggle('depth-drag',!!isDragging);
   const low=Math.max(0,Math.floor(depth)-1);
   const high=Math.min(order.length-1,Math.ceil(depth)+4);
-  // Only at most 7 decoded cover elements around the active depth.
+  // Keep a bounded seven-layer virtual window around the focus.
   for(const [offset,card] of deckCards){
     // Retain the currently playing image even when far away in the virtual deck.
     // Its opacity is zero at distant depths, but preserving the decoded node
@@ -497,7 +507,7 @@ function paintDeck(depth,isDragging){
       scale=Math.max(.76,1-.049*r);
       // Match the normal stack at zero: no abrupt change in back-card opacity
       // when beginning/end browsing, then gently thin out deeper covers.
-      opacity=r<=1 ? 1-.08*r : Math.max(.09,.92-.19*(r-1));
+      opacity=Math.min(1,Math.max(0,5-r));
     }else{
       // The outgoing front cover moves only a little DOWN while fading away.
       const r=Math.min(1,-relative);
@@ -511,10 +521,9 @@ function paintDeck(depth,isDragging){
     card.style.pointerEvents=(relative>=-.1 && relative<=2.7)?'auto':'none';
     // The current album gradually brightens as it approaches depth zero.
     // Only the front card needs this per-frame opacity change, not a live blur.
-    if(offset===0){
-      const veil=card.querySelector('.deck-veil');
-      if(veil)veil.style.opacity=String(Math.min(.20,Math.max(0,depth*.24)));
-    }
+    const veil=card.querySelector('.deck-veil');
+    if(veil)veil.style.opacity=String(offset===0 ? Math.min(.20,Math.max(0,depth*.24)) :
+      Math.min(.45,Math.max(0,.12+relative*.07)));
   }
   // A continuous title crossfade avoids the final one-frame jump from the
   // queue caption back to the playing title.
@@ -561,29 +570,28 @@ function onDeckPlaybackAdvance(oldIndex,newIndex){
 function stackMarkup() {
   if(deckMode)leaveDeckMode();
   if(stackTimer){clearTimeout(stackTimer);stackTimer=null;}
-  stackAnimating=false;
-  stackNeedsRebuild=false;
+  stackAnimating=false;stackNeedsRebuild=false;
   const n=order.length,p=index();
   if(!n || p<0)return;
   const at=offset=>order[(p+offset+n)%n];
-  const cards={
-    back2:makeStackCard(at(2),'back2'),
-    back1:makeStackCard(at(1),'back1'),
-    front:makeStackCard(current,'front'),
-    prev:makeStackCard(at(-1),'prev-card')
-  };
-  $('#stack').classList.remove('gesture-active');
-  $('#stack').replaceChildren(cards.back2,cards.back1,cards.front,cards.prev);
+  const cards={front:makeStackCard(current,'front'),
+    back1:makeStackCard(at(1),'back1'),back2:makeStackCard(at(2),'back2'),
+    back3:makeStackCard(at(3),'back3'),back4:makeStackCard(at(4),'back4'),
+    prev:makeStackCard(at(-1),'prev-card')};
+  const stack=$('#stack');
+  stack.classList.remove('gesture-active','is-sliding');
+  stack.replaceChildren(cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
   stackCards=cards;
   paintCoverAura(current);
   updatePlayerChrome();
-  if($('#stack').classList.contains('glow-muted') && !stackAnimating)wakeCoverGlow(390);
+  if(stack.classList.contains('glow-muted') && !stackAnimating)wakeCoverGlow(390);
 }
 function setCardRole(card,role,recycle=false) {
   card.className='album '+role+(recycle?' recycle':'');
   card.style.transform='';
   card.style.opacity='';
   card.querySelector('.cover-rim')?.style.removeProperty('opacity');
+  card.querySelector('.deck-veil')?.style.removeProperty('opacity');
 }
 function recycleCard(card,id,role) {
   const t=track(id);
@@ -592,9 +600,7 @@ function recycleCard(card,id,role) {
     card.dataset.id=String(t.id);
     fillStackCard(card,t,role==='prev-card');
   }
-  requestAnimationFrame(()=>{
-    if(card.isConnected)card.classList.remove('recycle');
-  });
+  requestAnimationFrame(()=>{if(card.isConnected)card.classList.remove('recycle');});
 }
 function updateStack(direction=0) {
   if(deckMode){leaveDeckMode();stackMarkup();return;}
@@ -606,47 +612,46 @@ function updateStack(direction=0) {
   if(!match){stackMarkup();return;}
   stackAnimating=true;
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
-  $('#stack').classList.remove('gesture-active');
+  const stack=$('#stack');
+  stack.classList.remove('gesture-active');
+  // Prevent *whole-card* alpha blends during a horizontal animation. An
+  // incoming solid card can cover another card, never ghost through it.
+  stack.classList.add('is-sliding');
   const pos=index(),n=order.length;
   const at=offset=>order[(pos+offset+n)%n];
   if(direction>0){
-    // Both the incoming cover and the second card already have decoded DOM images.
-    // No front-card replacement while the animation is in progress.
-    old.front.getBoundingClientRect();
     setCardRole(old.front,'leaving-left');
     setCardRole(old.back1,'front');
     setCardRole(old.back2,'back1');
-    recycleCard(old.prev,at(2),'back2');
-    stackCards={front:old.back1,back1:old.back2,back2:old.prev,prev:old.front};
+    setCardRole(old.back3,'back2');
+    setCardRole(old.back4,'back3');
+    recycleCard(old.prev,at(4),'back4');
+    stackCards={front:old.back1,back1:old.back2,back2:old.back3,
+      back3:old.back4,back4:old.prev,prev:old.front};
   }else{
-    old.front.getBoundingClientRect();
     setCardRole(old.prev,'front');
     setCardRole(old.front,'back1');
     setCardRole(old.back1,'back2');
-    setCardRole(old.back2,'prev-card',true);
-    stackCards={front:old.prev,back1:old.front,back2:old.back1,prev:old.back2};
+    setCardRole(old.back2,'back3');
+    setCardRole(old.back3,'back4');
+    recycleCard(old.back4,at(-1),'prev-card');
+    stackCards={front:old.prev,back1:old.front,back2:old.back1,
+      back3:old.back2,back4:old.back3,prev:old.back4};
   }
   stackTimer=setTimeout(()=>{
     stackTimer=null;
     if(!stackCards)return;
-    if(direction>0){
-      recycleCard(stackCards.prev,at(-1),'prev-card');
-    }else{
-      recycleCard(stackCards.prev,at(-1),'prev-card');
-    }
+    if(direction>0)setCardRole(stackCards.prev,'prev-card');
     stackAnimating=false;
+    stack.classList.remove('is-sliding');
     if(stackNeedsRebuild || stackCards.front.dataset.id!==String(current))stackMarkup();
-    // Update album palette once after the slide, never while dragging.
     paintCoverAura(current);
-    // Light emerges once the NEW cover has completed the slide, not during it.
     wakeCoverGlow(250);
-    if(queuedNavigation){
-      const dir=queuedNavigation;
-      queuedNavigation=0;
-      setTimeout(()=>dir>0?next():prev(),0);
-    }
+    if(queuedNavigation){const dir=queuedNavigation;queuedNavigation=0;
+      setTimeout(()=>dir>0?next():prev(),0);}
   },540);
 }
+
 function nativePlaylist() {
   return order.map(id => track(id)).filter(t => t && t.uri).map(t => ({
     id:String(t.id),uri:t.uri,title:t.title,artist:t.artist,album:t.album || ''
@@ -1262,26 +1267,26 @@ function paintCoverGesture(){
   if(!g.painted){
     g.painted=true;
     stack.classList.add('gesture-active');
-    for(const panel of [front,back1,back2,prevCard])panel.classList.add('gesture');
+    for(const panel of [front,back1,back2,stackCards.back3,stackCards.back4,prevCard])panel.classList.add('gesture');
   }
   // Rim shadows are muted by a single class, not repainted every frame.
   if(dx<0){
     // Next: finger pulls current artwork left; the next artwork emerges beneath it.
     front.style.transform=`translate3d(${dx}px,0,0) rotate(${-progress*8}deg) scale(${1-.06*progress})`;
-    front.style.opacity=String(1-.36*progress);
+    front.style.opacity='1';
     back1.style.transform=`translate3d(0,${-8*(1-progress)}%,0) scale(${.95+.05*progress})`;
-    back1.style.opacity=String(.91+.09*progress);
+    back1.style.opacity='1';
     back2.style.transform=`translate3d(0,${-15+7*progress}%,0) scale(${.89+.06*progress})`;
     prevCard.style.transform='';prevCard.style.opacity='';
   }else{
     // Previous: the incoming cover enters from the LEFT and travels right with the finger.
     const incoming=prevCard;
     incoming.style.transform=`translate3d(${-(1-progress)*105}%,0,0) rotate(${-(1-progress)*8}deg) scale(${.94+.06*progress})`;
-    incoming.style.opacity=String(progress);
+    incoming.style.opacity='1';
     front.style.transform=`translate3d(0,${-8*progress}%,0) scale(${1-.05*progress})`;
-    front.style.opacity=String(1-.09*progress);
+    front.style.opacity='1';
     back1.style.transform=`translate3d(0,${-8-7*progress}%,0) scale(${.95-.06*progress})`;
-    back1.style.opacity=String(.91-.22*progress);
+    back1.style.opacity='1';
     back2.style.transform='';back2.style.opacity='';
   }
 }
@@ -1290,14 +1295,21 @@ function resetCoverGesture(){
   stack.classList.remove('gesture-active');
   if(!stackCards)return;
   const panels=Object.values(stackCards);
+  const returningPrev=stackCards.prev?.style.opacity==='1';
   // Commit the dragged transforms before handing motion back to CSS transitions.
   stack.getBoundingClientRect();
   panels.forEach(card=>{
     card.classList.remove('gesture');
     card.style.transform='';
-    card.style.opacity='';
+    // Keep an incoming cover solid while it slides back offscreen; fading
+    // its full image here used to create a translucent ghost over the front.
+    if(!(returningPrev && card===stackCards.prev))card.style.opacity='';
     card.querySelector('.cover-rim')?.style.removeProperty('opacity');
   });
+  if(returningPrev){
+    const prev=stackCards.prev;
+    setTimeout(()=>{if(prev.isConnected && prev.classList.contains('prev-card'))prev.style.opacity='';},560);
+  }
   // An aborted swipe springs back for ~520ms before the light reappears.
   wakeCoverGlow(740);
 }
@@ -1401,7 +1413,14 @@ function nativePlaybackState(state) {
   // Ignore stale callbacks from an older selection during rapid swipe commands.
   if (pendingNativeId && itemId !== pendingNativeId) return;
   if (pendingNativeId && itemId === pendingNativeId) pendingNativeId = null;
+  if(itemId && libraryLoaded && !track(itemId) && hiddenTrackKeys.size &&
+      !hiddenQueueSyncPending && native?.replaceVisibleQueue && order.length){
+    hiddenQueueSyncPending=true;
+    nativeQueueReady=true;
+    native.replaceVisibleQueue(JSON.stringify(nativePlaylist()),String(current));
+  }
   if (itemId && track(itemId)) {
+    hiddenQueueSyncPending=false;
     nativeQueueReady = true;
     if (current !== itemId && !track()?.url) {
       const oldIndex=index();
@@ -1446,24 +1465,128 @@ window.nativePlaybackState = nativePlaybackState;
 window.nativePlaybackError = nativePlaybackError;
 
 // Unified library: search above Albums / Artists / Tracks, with a tile-based album browser.
+function applyHiddenLibraryChange(){
+  const previous=String(current);
+  const previousPos=Math.max(0,order.indexOf(previous));
+  tracks=allTracks.filter(t=>!isHiddenTrack(t));
+  lookup=new Map(tracks.map(t=>[String(t.id),t]));
+  const active=new Set(lookup.keys());
+  const retained=order.filter(id=>active.has(String(id)));
+  const used=new Set(retained);
+  for(const t of tracks){const id=String(t.id);if(!used.has(id)){retained.push(id);used.add(id);}}
+  order=retained;
+  libraryGroupCache=Object.create(null);
+  // Preserve existing album choices: a hidden MP3 does not delete preferences.
+  if(!order.length){
+    current='';playing=false;nativeQueueReady=false;
+    audio.pause();if(native?.clearVisibleQueue)native.clearVisibleQueue();
+    else if(native?.setPlaying)native.setPlaying(false);
+    $('#stack').replaceChildren();
+  }else{
+    if(!active.has(previous))current=order[Math.min(previousPos,order.length-1)];
+    history=history.filter(id=>active.has(String(id)));
+    if(native){
+      // Remove hidden songs from Android's *real* Media3 playlist too.
+      // The native method preserves current position when the playing ID stays.
+      if(native.replaceVisibleQueue && nativeQueueReady){
+        hiddenQueueSyncPending=true;
+        native.replaceVisibleQueue(JSON.stringify(nativePlaylist()),String(current));
+      }else if(nativeQueueReady && native.playQueue){
+        native.playQueue(JSON.stringify(nativePlaylist()),String(current));
+      }
+    }
+    if(current!==previous){currentPosition=0;lastNativeStamp=0;playerState=null;}
+    stackMarkup();
+  }
+  renderQueue();updatePlay();
+  if($('#libraryPanel').classList.contains('open'))renderNativeLibrary(libraryMode);
+}
+function hideSelectedTracks(){
+  if(!selectedTrackIds.size)return;
+  const hidden=[...selectedTrackIds].map(id=>lookup.get(id)).filter(Boolean);
+  for(const t of hidden)hiddenTrackKeys.add(persistentTrackKey(t));
+  persistHiddenTracks();exitTrackSelection();
+  applyHiddenLibraryChange();
+  toast('Скрыто треков: '+hidden.length);
+}
+function showHiddenTracks(){
+  hiddenView=true;exitTrackSelection();renderNativeLibrary('tracks');
+}
+function restoreHiddenTracks(ids){
+  const wanted=new Set(ids.map(String));
+  for(const t of allTracks){if(wanted.has(String(t.id)))hiddenTrackKeys.delete(persistentTrackKey(t));}
+  persistHiddenTracks();applyHiddenLibraryChange();
+}
+function updateTrackSelectionUI(){
+  const bar=$('#trackSelectionBar');
+  bar.hidden=!selectingTracks;
+  $('#trackSelectionCount').textContent='Выбрано: '+selectedTrackIds.size;
+  const tools=$('#libraryTrackTools');
+  if(tools)tools.hidden=selectingTracks || libraryMode!=='tracks' || !!activeAlbumKey;
+  document.querySelectorAll('.library-row[data-id]').forEach(row=>{
+    row.classList.toggle('selected-for-hide',selectedTrackIds.has(String(row.dataset.id)));
+  });
+}
+function exitTrackSelection(){
+  selectingTracks=false;selectedTrackIds.clear();
+  $('#trackBatchMenu').hidden=true;updateTrackSelectionUI();
+}
+function toggleTrackSelection(id){
+  id=String(id);
+  if(selectedTrackIds.has(id))selectedTrackIds.delete(id);else selectedTrackIds.add(id);
+  selectingTracks=selectedTrackIds.size>0;
+  updateTrackSelectionUI();
+}
 function libraryRow(t) {
   const row=document.createElement('div');row.className='library-row';
   row.dataset.id=String(t.id);
   const main=document.createElement('button');main.className='lib-row-main';
   main.innerHTML='<span class="lib-cover">'+art(t)+'</span><span class="lib-track-info"><strong>'+esc(t.title)+
     '</strong><small>'+esc(t.artist)+'</small></span>';
-  main.onclick=()=>choose(t.id,1);
+  let longTimer=0,startX=0,startY=0;
+  const clearLong=()=>{if(longTimer){clearTimeout(longTimer);longTimer=0;}};
+  main.addEventListener('pointerdown',e=>{
+    if(e.isPrimary===false || libraryMode!=='tracks' || !!activeAlbumKey || hiddenView)return;
+    startX=e.clientX;startY=e.clientY;
+    clearLong();
+    longTimer=setTimeout(()=>{
+      longTimer=0;
+      suppressLongClickId=String(t.id);
+      if(!selectingTracks){selectingTracks=true;selectedTrackIds.clear();}
+      selectedTrackIds.add(String(t.id));
+      updateTrackSelectionUI();
+    },460);
+  });
+  main.addEventListener('pointermove',e=>{
+    if(Math.hypot(e.clientX-startX,e.clientY-startY)>12)clearLong();
+  });
+  main.addEventListener('pointerup',clearLong);
+  main.addEventListener('pointercancel',clearLong);
+  main.addEventListener('contextmenu',e=>{
+    if(libraryMode!=='tracks'||hiddenView)return;
+    e.preventDefault();clearLong();
+    suppressLongClickId=String(t.id);
+    if(!selectingTracks){selectingTracks=true;selectedTrackIds.clear();}
+    selectedTrackIds.add(String(t.id));updateTrackSelectionUI();
+  });
+  main.onclick=()=>{
+    if(suppressLongClickId===String(t.id)){suppressLongClickId=null;return;}
+    if(selectingTracks){toggleTrackSelection(t.id);return;}
+    if(hiddenView)return;
+    choose(t.id,1);
+  };
   const menu=document.createElement('button');menu.className='lib-more';menu.type='button';
   menu.setAttribute('aria-label','Действия с треком '+t.title);menu.textContent='⋮';
-  menu.onclick=e=>{e.stopPropagation();openTrackMenu(t.id);};
+  menu.onclick=e=>{e.stopPropagation();if(selectingTracks){toggleTrackSelection(t.id);return;}openTrackMenu(t.id);};
   const indicator=document.createElement('span');
-  indicator.className='lib-playing-marker';
-  indicator.setAttribute('aria-hidden','true');
+  indicator.className='lib-playing-marker';indicator.setAttribute('aria-hidden','true');
   indicator.textContent='▶';
   row.append(main,indicator,menu);
   markLibraryRow(row);
+  if(selectingTracks)row.classList.toggle('selected-for-hide',selectedTrackIds.has(String(t.id)));
   return row;
 }
+
 function markLibraryRow(row){
   const isCurrent=row.dataset.id===String(current);
   row.classList.toggle('is-current',isCurrent);
@@ -1553,10 +1676,13 @@ function renderLibraryConfig(){
     const label=document.createElement('label');label.className='config-group-row';
     const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=selected.has(key);
     checkbox.addEventListener('change',()=>{if(checkbox.checked)selected.add(key);else selected.delete(key);updateConfigCount();});
+    const artNode=document.createElement('span');artNode.className='config-cover';
+    const representative=g.find(x=>x.cover||x.coverUri)||g[0];
+    artNode.innerHTML=art(representative);
     const name=document.createElement('span');name.className='config-name';
     name.textContent=mode==='albums'?(g[0].album||'Без альбома'):g[0].artist;
     const count=document.createElement('small');count.textContent=g.length+' тр.';
-    label.append(checkbox,name,count);fragment.append(label);
+    label.append(checkbox,artNode,name,count);fragment.append(label);
   }
   list.append(fragment);
   if(groups.length>libraryConfigShown){
@@ -1581,6 +1707,14 @@ $('#configAll').onclick=()=>{editingVisibility[libraryConfigMode]=new Set(groupL
 $('#configNone').onclick=()=>{editingVisibility[libraryConfigMode].clear();renderLibraryConfig();};
 $('#configSave').onclick=()=>closeLibraryConfig(true);
 $('#libraryManage').onclick=()=>openLibraryConfig(true);
+$('#libraryHiddenToggle').onclick=()=>{
+  if(hiddenView){hiddenView=false;renderNativeLibrary('tracks');}
+  else showHiddenTracks();
+};
+$('#trackSelectionCancel').onclick=exitTrackSelection;
+$('#trackSelectionMore').onclick=()=>{$('#trackBatchMenu').hidden=!$('#trackBatchMenu').hidden;};
+$('#trackSelectionHide').onclick=()=>{ $('#trackBatchMenu').hidden=true;hideSelectedTracks();};
+
 function createAlbumTile(items) {
   const t=items[0];
   const tile=document.createElement('button');tile.className='album-tile';tile.type='button';
@@ -1641,7 +1775,10 @@ function renderSearchMatches() {
   appendBatched(box,matches,t=>libraryRow(t),65);
 }
 function renderNativeLibrary(mode=libraryMode) {
+  if(mode!=='tracks')exitTrackSelection();
   libraryMode=mode;
+  const tools=$('#libraryTrackTools');if(tools)tools.hidden=mode!=='tracks';
+  $('#libraryHiddenToggle').textContent=hiddenView?'← Все треки':'Скрытые ('+allTracks.filter(isHiddenTrack).length+')';
   $('#panelHeading').textContent='Библиотека';
   if(activeAlbumKey)closeAlbum();
   $('#libraryTabs').hidden=!!searchTerm.trim();
@@ -1650,10 +1787,23 @@ function renderNativeLibrary(mode=libraryMode) {
   if(searchTerm.trim()){renderSearchMatches();return;}
   const box=$('#nativeLibraryList');box.replaceChildren();
   const available=tracks.filter(t=>t.uri||t.url);
-  if(!available.length){box.innerHTML='<p class="muted">Музыка не найдена. Проверь разрешение на аудиофайлы.</p>';return;}
+  if(!available.length && !hiddenView){box.innerHTML='<p class="muted">Музыка не найдена. Проверь разрешение на аудиофайлы.</p>';return;}
   if(mode==='tracks'){
+    if(hiddenView){
+      const hidden=allTracks.filter(t=>isHiddenTrack(t));
+      const heading=document.createElement('p');heading.className='muted';
+      heading.textContent='Скрытые треки: '+hidden.length+'. Они не появляются в поиске и очереди.';
+      box.append(heading);
+      appendBatched(box,hidden,t=>{
+        const row=document.createElement('div');row.className='library-row';
+        row.innerHTML='<span class="lib-cover">'+art(t)+'</span><span class="lib-track-info"><strong>'+esc(t.title)+'</strong><small>'+esc(t.artist)+'</small></span>';
+        const restore=document.createElement('button');restore.className='restore-track';restore.textContent='Вернуть';
+        restore.onclick=()=>restoreHiddenTracks([t.id]);row.append(restore);return row;
+      },65);
+      updateTrackSelectionUI();return;
+    }
     const sorted=[...available].sort((a,b)=>(a.artist+' '+a.title).localeCompare(b.artist+' '+b.title,'ru'));
-    appendBatched(box,sorted,libraryRow,65);return;
+    appendBatched(box,sorted,libraryRow,65);updateTrackSelectionUI();return;
   }
   const groups=visibleGroups(mode);
   $('#libraryGroupStats').textContent='Показано '+groups.length+' из '+groupLibrary(mode).length;
@@ -1679,6 +1829,7 @@ function renderNativeLibrary(mode=libraryMode) {
   },30);
 }
 function openTrackMenu(id){
+  if(selectingTracks)return;
   const t=track(id);if(!t)return;
   trackMenuId=String(id);
   $('#menuTrackHeading').innerHTML='<strong>'+esc(t.title)+'</strong><small>'+esc(t.artist)+'</small>';
@@ -1693,10 +1844,12 @@ $('#trackMenu').addEventListener('click',e=>{if(e.target===$('#trackMenu'))close
 $('#menuPlayNext').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)putNext(id);};
 $('#menuPlayNow').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)choose(id,1);};
 function closeLibrary(){
-  closeTrackMenu();closeAlbum();$('#libraryPanel').classList.remove('open');
+  exitTrackSelection();hiddenView=false;closeTrackMenu();closeAlbum();$('#libraryPanel').classList.remove('open');
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.tab==='Плеер'));
 }
 function appNavigateBack(){
+  if(selectingTracks){exitTrackSelection();return true;}
+  if(hiddenView && $('#libraryPanel').classList.contains('open')){hiddenView=false;renderNativeLibrary('tracks');return true;}
   if($('#libraryConfig').classList.contains('open')){closeLibraryConfig(true);return true;}
   if($('#trackMenu').classList.contains('open')){closeTrackMenu();return true;}
   if(sheetStage!=='closed'){setQueueSheet('closed');return true;}
@@ -1717,10 +1870,10 @@ document.querySelectorAll('.nav-item').forEach(button=>button.addEventListener('
   }else if(tab==='Плеер')closeLibrary();
   else toast('Настройки появятся в следующей версии');
 }));
-document.querySelectorAll('.lib-tab').forEach(button=>button.onclick=()=>renderNativeLibrary(button.dataset.mode));
+document.querySelectorAll('.lib-tab').forEach(button=>button.onclick=()=>{hiddenView=false;exitTrackSelection();renderNativeLibrary(button.dataset.mode);});
 $('#albumBack').onclick=closeAlbum;
 $('#librarySearch').addEventListener('input',e=>{
-  searchTerm=e.target.value;
+  exitTrackSelection();hiddenView=false;searchTerm=e.target.value;
   $('#clearSearch').hidden=!searchTerm;
   renderSearchMatches();
 });
@@ -1734,15 +1887,16 @@ function nativeLibraryLoaded(items) {
     return;
   }
   libraryGroupCache=Object.create(null);libraryLoaded=true;
-  tracks = items.map(item=>({
+  allTracks = items.map(item=>({
     id:String(item.id),title:item.title||'Без названия',artist:item.artist||'Неизвестный исполнитель',
     album:item.album||'Без альбома',albumId:item.albumId,trackNumber:Number(item.trackNumber)||0,
     duration:Number(item.duration)||0,uri:item.uri,coverUri:item.coverUri||'',colors:DEFAULT_COLORS
   }));
+  tracks=allTracks.filter(t=>!isHiddenTrack(t));
   lookup = new Map(tracks.map(t=>[String(t.id),t]));
   resetShuffleMode();
   order = tracks.map(t=>String(t.id));
-  if (!lookup.has(current)) current=order[0];
+  if (!lookup.has(current)) current=order[0] || '';
   if (lastNativeState?.id && lookup.has(String(lastNativeState.id))) {
     current=String(lastNativeState.id);nativeQueueReady=true;
   }
@@ -1755,6 +1909,12 @@ function nativeLibraryLoaded(items) {
   if ($('#libraryPanel').classList.contains('open')) {
     if(activeAlbumKey){const items=groupLibrary('albums').find(g=>albumKey(g[0])===activeAlbumKey);if(items)openAlbum(items);else renderNativeLibrary();}
     else renderNativeLibrary();
+  }
+  if(hiddenTrackKeys.size && native && lastNativeState?.id){
+    if(order.length && native.replaceVisibleQueue){
+      nativeQueueReady=true;hiddenQueueSyncPending=true;
+      native.replaceVisibleQueue(JSON.stringify(nativePlaylist()),String(current));
+    }else if(!order.length && native.clearVisibleQueue)native.clearVisibleQueue();
   }
   if (lastNativeState) nativePlaybackState(lastNativeState);
   if($('#libraryPanel').classList.contains('open') && !hasLibraryPrefs)openLibraryConfig();
@@ -1790,7 +1950,7 @@ $('#files').onchange=async event=>{
     const url=URL.createObjectURL(file),meta=await readID3(file);
     const t={id,title:meta.title||title,artist:meta.artist||artist,album:meta.album||'Без альбома',
       cover:meta.cover||'',duration:0,url,colors:DEFAULT_COLORS};
-    tracks.push(t);lookup.set(id,t);order.push(id);libraryGroupCache=Object.create(null);
+    allTracks.push(t);tracks.push(t);lookup.set(id,t);order.push(id);libraryGroupCache=Object.create(null);
     const probe=document.createElement('audio');probe.preload='metadata';probe.src=url;
     probe.onloadedmetadata=()=>{t.duration=Number.isFinite(probe.duration)?probe.duration:0;probe.removeAttribute('src');probe.load();};
     probe.onerror=()=>{probe.removeAttribute('src');};

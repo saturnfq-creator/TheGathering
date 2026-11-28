@@ -49,7 +49,7 @@ with sync_playwright() as p:
     deck:deckMode,first:stackCards.front.dataset.id,
     count:document.querySelectorAll('#stack>.album').length})''')
   assert final['same'] and final['first']=='a0' and not final['deck'],final
-  assert final['normal']>.95 and final['count']==4,final
+  assert final['normal']>.95 and final['count']==6,final
   # Adjacent tracks across an album boundary shouldn't clone a 4-card scene.
   page.evaluate("current='a11';stackMarkup();choose('a12',1)")
   assert page.locator('.stack-scene-old').count()==0
