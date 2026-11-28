@@ -77,7 +77,6 @@ with sync_playwright() as p:
  page.evaluate("document.querySelectorAll('.library-row .lib-row-main')[1].click()")
  assert page.locator('.selected-for-hide').count()==2
  ids=page.evaluate('[...selectedTrackIds]')
- page.locator('#trackSelectionMore').click()
  page.locator('#trackSelectionHide').click()
  assert page.evaluate('tracks.length')==1498
  assert page.evaluate('order.length')==1498

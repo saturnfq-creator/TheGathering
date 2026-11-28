@@ -1,5 +1,6 @@
 'use strict';
-// The Gathering 0.14: opaque swipes, five visible covers, hideable songs, atomic queue reorder, configurable groups.
+// The Gathering 0.15: deterministic six-card swipe roles, no invisible prior card
+// surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
 const $ = selector => document.querySelector(selector);
@@ -404,7 +405,7 @@ function restorePlayingCover(){
   if(!prev.isConnected)stack.appendChild(prev);
   deckMode=false;deckDepth=0;deckPaintDepth=0;
   clearDeckTitles(true);
-  stack.classList.remove('deck-mode','depth-drag','is-sliding');
+  stack.classList.remove('deck-mode','depth-drag','is-sliding','preview-prev','gesture-active','gesture-settling');
   for(let i=4;i>=0;i--)setCardRole(cards[i],i===0?'front':'back'+i);
   setCardRole(prev,'prev-card',true);
   stackCards={front:cards[0],back1:cards[1],back2:cards[2],back3:cards[3],back4:cards[4],prev};
@@ -579,7 +580,7 @@ function stackMarkup() {
     back3:makeStackCard(at(3),'back3'),back4:makeStackCard(at(4),'back4'),
     prev:makeStackCard(at(-1),'prev-card')};
   const stack=$('#stack');
-  stack.classList.remove('gesture-active','is-sliding');
+  stack.classList.remove('gesture-active','is-sliding','preview-prev','gesture-settling');
   stack.replaceChildren(cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
   stackCards=cards;
   paintCoverAura(current);
@@ -587,19 +588,30 @@ function stackMarkup() {
   if(stack.classList.contains('glow-muted') && !stackAnimating)wakeCoverGlow(390);
 }
 function setCardRole(card,role,recycle=false) {
+  // Role changes must erase EVERY transient gesture/deck value. Old z-index
+  // values (200-offset) survived conversion back from depth browsing and put
+  // a previous/end-of-queue cover ABOVE the currently playing artwork.
   card.className='album '+role+(recycle?' recycle':'');
-  card.style.transform='';
-  card.style.opacity='';
+  card.style.removeProperty('transform');
+  card.style.removeProperty('opacity');
+  card.style.removeProperty('z-index');
+  card.style.removeProperty('pointer-events');
+  card.style.removeProperty('will-change');
+  card.removeAttribute('data-offset');
   card.querySelector('.cover-rim')?.style.removeProperty('opacity');
   card.querySelector('.deck-veil')?.style.removeProperty('opacity');
 }
-function recycleCard(card,id,role) {
+function recycleCardInstant(card,id,role) {
+  // Never animate a reassigned album cover from its previous physical slot.
+  // Keep this card hidden while its artwork and destination are replaced.
   const t=track(id);
   setCardRole(card,role,true);
   if(t && card.dataset.id!==String(t.id)) {
     card.dataset.id=String(t.id);
     fillStackCard(card,t,role==='prev-card');
   }
+  // Visibility is restored only after the next paint; there is no travel from
+  // the old position and no duplicate high-z artwork crossing the deck.
   requestAnimationFrame(()=>{if(card.isConnected)card.classList.remove('recycle');});
 }
 function updateStack(direction=0) {
@@ -613,45 +625,59 @@ function updateStack(direction=0) {
   stackAnimating=true;
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
   const stack=$('#stack');
-  stack.classList.remove('gesture-active');
-  // Prevent *whole-card* alpha blends during a horizontal animation. An
-  // incoming solid card can cover another card, never ghost through it.
+  // One layout flush at release (NEVER during pointermove) captures the exact
+  // finger-driven pose. Previously .album.gesture survived the role change,
+  // leaving transition:none on the cover and causing visible jumps.
+  stack.getBoundingClientRect();
   stack.classList.add('is-sliding');
+  stack.classList.remove('gesture-active','preview-prev');
   const pos=index(),n=order.length;
   const at=offset=>order[(pos+offset+n)%n];
+  let parkingCard,parkingId,parkingRole;
   if(direction>0){
+    // Forward: front exits left; preloaded next/back artwork moves forward.
     setCardRole(old.front,'leaving-left');
     setCardRole(old.back1,'front');
     setCardRole(old.back2,'back1');
     setCardRole(old.back3,'back2');
     setCardRole(old.back4,'back3');
-    recycleCard(old.prev,at(4),'back4');
+    // The old previous (often the LAST song in the queue) is NOT allowed to
+    // enter the visible stack until movement completes. It used to fly through
+    // every other card when recycled during the same CSS transition.
+    parkingCard=old.prev;parkingId=at(4);parkingRole='back4';
     stackCards={front:old.back1,back1:old.back2,back2:old.back3,
       back3:old.back4,back4:old.prev,prev:old.front};
   }else{
+    // Reverse: previous returns FROM THE LEFT, maintaining continuity with
+    // the pointer pose. The outgoing deepest card is parked offscreen.
     setCardRole(old.prev,'front');
     setCardRole(old.front,'back1');
     setCardRole(old.back1,'back2');
     setCardRole(old.back2,'back3');
     setCardRole(old.back3,'back4');
-    recycleCard(old.back4,at(-1),'prev-card');
+    parkingCard=old.back4;parkingId=at(-1);parkingRole='prev-card';
     stackCards={front:old.prev,back1:old.front,back2:old.back1,
       back3:old.back2,back4:old.back3,prev:old.back4};
   }
+  // A transitionend could be missed by WebView when the app is backgrounded.
+  // A single guarded timeout makes the handoff deterministic in both cases.
+  const expectedFront=stackCards.front;
   stackTimer=setTimeout(()=>{
     stackTimer=null;
-    if(!stackCards)return;
-    if(direction>0)setCardRole(stackCards.prev,'prev-card');
-    stackAnimating=false;
+    if(stackCards?.front!==expectedFront)return;
     stack.classList.remove('is-sliding');
-    if(stackNeedsRebuild || stackCards.front.dataset.id!==String(current))stackMarkup();
+    if(direction>0)setCardRole(stackCards.prev,'prev-card');
+    recycleCardInstant(parkingCard,parkingId,parkingRole);
+    stackAnimating=false;
+    if(stackNeedsRebuild || stackCards.front.dataset.id!==String(current)){
+      stackNeedsRebuild=false;stackMarkup();
+    }
     paintCoverAura(current);
     wakeCoverGlow(250);
     if(queuedNavigation){const dir=queuedNavigation;queuedNavigation=0;
       setTimeout(()=>dir>0?next():prev(),0);}
-  },540);
+  },480);
 }
-
 function nativePlaylist() {
   return order.map(id => track(id)).filter(t => t && t.uri).map(t => ({
     id:String(t.id),uri:t.uri,title:t.title,artist:t.artist,album:t.album || ''
@@ -1270,6 +1296,7 @@ function paintCoverGesture(){
     for(const panel of [front,back1,back2,stackCards.back3,stackCards.back4,prevCard])panel.classList.add('gesture');
   }
   // Rim shadows are muted by a single class, not repainted every frame.
+  stack.classList.toggle('preview-prev',dx>0);
   if(dx<0){
     // Next: finger pulls current artwork left; the next artwork emerges beneath it.
     front.style.transform=`translate3d(${dx}px,0,0) rotate(${-progress*8}deg) scale(${1-.06*progress})`;
@@ -1290,28 +1317,30 @@ function paintCoverGesture(){
     back2.style.transform='';back2.style.opacity='';
   }
 }
+let resetGestureTimer=0;
 function resetCoverGesture(){
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
-  stack.classList.remove('gesture-active');
+  if(resetGestureTimer){clearTimeout(resetGestureTimer);resetGestureTimer=0;}
   if(!stackCards)return;
   const panels=Object.values(stackCards);
-  const returningPrev=stackCards.prev?.style.opacity==='1';
-  // Commit the dragged transforms before handing motion back to CSS transitions.
+  const returningPrev=stack.classList.contains('preview-prev');
+  // Capture the last finger pose just once on release; the main animation is
+  // then handled by the compositor (transform only, no new artwork decode).
   stack.getBoundingClientRect();
+  stack.classList.remove('gesture-active');
+  stack.classList.add('gesture-settling');
   panels.forEach(card=>{
     card.classList.remove('gesture');
-    card.style.transform='';
-    // Keep an incoming cover solid while it slides back offscreen; fading
-    // its full image here used to create a translucent ghost over the front.
-    if(!(returningPrev && card===stackCards.prev))card.style.opacity='';
+    card.style.removeProperty('transform');
+    if(!(returningPrev && card===stackCards.prev))card.style.removeProperty('opacity');
     card.querySelector('.cover-rim')?.style.removeProperty('opacity');
   });
-  if(returningPrev){
-    const prev=stackCards.prev;
-    setTimeout(()=>{if(prev.isConnected && prev.classList.contains('prev-card'))prev.style.opacity='';},560);
-  }
-  // An aborted swipe springs back for ~520ms before the light reappears.
-  wakeCoverGlow(740);
+  resetGestureTimer=setTimeout(()=>{
+    resetGestureTimer=0;
+    stack.classList.remove('preview-prev','gesture-settling');
+    if(stackCards?.prev){stackCards.prev.style.removeProperty('opacity');}
+  },390);
+  wakeCoverGlow(660);
 }
 // A single pointer recogniser owns the cover. Lock an axis only after a small
 // movement, so vertical depth browsing cannot trigger horizontal song changes.
@@ -1320,7 +1349,7 @@ function deckDragStep(g){
   paintDeck(g.depthValue,true);
 }
 stack.addEventListener('pointerdown',e=>{
-  if(e.isPrimary===false || stackAnimating)return;
+  if(e.isPrimary===false || stackAnimating || stack.classList.contains('gesture-settling'))return;
   if(deckMode && deckTransitioning)stopDeckMotion();
   swipe={pointer:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0,axis:null,
     width:stack.clientWidth,lastY:e.clientY,lastTime:performance.now(),velocity:0,
@@ -1519,6 +1548,9 @@ function restoreHiddenTracks(ids){
 }
 function updateTrackSelectionUI(){
   const bar=$('#trackSelectionBar');
+  // Detach from the library scroller so bulk actions remain reachable even
+  // after scrolling 1,500 tracks down. The action bar is pinned to #screen.
+  if(bar.parentElement!==$('#screen'))$('#screen').appendChild(bar);
   bar.hidden=!selectingTracks;
   $('#trackSelectionCount').textContent='Выбрано: '+selectedTrackIds.size;
   const tools=$('#libraryTrackTools');
@@ -1529,7 +1561,7 @@ function updateTrackSelectionUI(){
 }
 function exitTrackSelection(){
   selectingTracks=false;selectedTrackIds.clear();
-  $('#trackBatchMenu').hidden=true;updateTrackSelectionUI();
+  updateTrackSelectionUI();
 }
 function toggleTrackSelection(id){
   id=String(id);
@@ -1712,8 +1744,7 @@ $('#libraryHiddenToggle').onclick=()=>{
   else showHiddenTracks();
 };
 $('#trackSelectionCancel').onclick=exitTrackSelection;
-$('#trackSelectionMore').onclick=()=>{$('#trackBatchMenu').hidden=!$('#trackBatchMenu').hidden;};
-$('#trackSelectionHide').onclick=()=>{ $('#trackBatchMenu').hidden=true;hideSelectedTracks();};
+$('#trackSelectionHide').onclick=()=>hideSelectedTracks();
 
 function createAlbumTile(items) {
   const t=items[0];
@@ -1778,7 +1809,12 @@ function renderNativeLibrary(mode=libraryMode) {
   if(mode!=='tracks')exitTrackSelection();
   libraryMode=mode;
   const tools=$('#libraryTrackTools');if(tools)tools.hidden=mode!=='tracks';
-  $('#libraryHiddenToggle').textContent=hiddenView?'← Все треки':'Скрытые ('+allTracks.filter(isHiddenTrack).length+')';
+  const hiddenCount=allTracks.filter(isHiddenTrack).length;
+  const hiddenToggle=$('#libraryHiddenToggle');
+  hiddenToggle.classList.toggle('is-open',hiddenView);
+  hiddenToggle.title=hiddenView?'Вернуться ко всем трекам':'Скрытые треки: '+hiddenCount;
+  hiddenToggle.setAttribute('aria-label',hiddenToggle.title);
+  $('#hiddenTrackCount').textContent=hiddenCount ? String(hiddenCount) : '';
   $('#panelHeading').textContent='Библиотека';
   if(activeAlbumKey)closeAlbum();
   $('#libraryTabs').hidden=!!searchTerm.trim();
