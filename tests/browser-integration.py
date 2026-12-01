@@ -52,13 +52,13 @@ with sync_playwright() as p:
     drag(x,y,190,0)
     page.wait_for_timeout(250)
     assert page.evaluate('current')==before
-    # Choose a blue card from depth 13 to verify a cross-album fade before rebuilding.
+    # Choose a blue card from depth 13 to verify a single-cover history handoff.
     page.evaluate('deckDepth=13;paintDeck(13,false)')
     page.locator('.deck-card[data-offset="13"]').click()
     assert page.evaluate('current')=='t13'
-    assert page.locator('.stack-scene-old').count()==1
-    page.wait_for_timeout(560)
-    assert page.locator('.stack-scene-old').count()==0
+    assert page.evaluate('stack.classList.contains("history-return")')
+    page.wait_for_timeout(830)
+    assert not page.evaluate('stack.classList.contains("history-return")')
     # Back swipe from blue to red should still be directional, with crossfade.
     # Select previous across the album boundary, by pressing a real swipe.
     page.evaluate('current="t12";history=[];stackMarkup()')

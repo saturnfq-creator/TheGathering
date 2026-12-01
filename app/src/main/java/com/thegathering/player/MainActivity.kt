@@ -329,6 +329,25 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        /** Put an existing track immediately after the playing item with ONE
+         * Media3 playlist edit. Unlike setMediaItems + prepare this does not
+         * rebuild the decoder or interrupt the currently playing song. */
+        @JavascriptInterface fun moveNextWithoutPause(id: String) {
+            withPlayer { player ->
+                if (!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return@withPlayer
+                val now = player.currentMediaItemIndex
+                if(now < 0 || now >= player.mediaItemCount) return@withPlayer
+                val from = (0 until player.mediaItemCount).firstOrNull {
+                    player.getMediaItemAt(it).mediaId == id
+                } ?: return@withPlayer
+                if(from == now) return@withPlayer
+                // Removing a song before the current one shifts the current
+                // index one place left. Position is the post-removal index.
+                val target = if(from < now) now else now + 1
+                if(from != target) player.moveMediaItem(from,target)
+            }
+        }
+
         /** Move exactly one upcoming item instead of rebuilding a potentially
          * thousands-entry playlist (and blocking the WebView release animation). */
         @JavascriptInterface fun moveQueueItem(id: String, beforeId: String) {

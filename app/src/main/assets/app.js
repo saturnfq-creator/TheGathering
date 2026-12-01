@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.15: deterministic six-card swipe roles, no invisible prior card
+// The Gathering 0.16: history-aware playback, seamless cover handoff, incremental library
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -47,7 +47,27 @@ let pendingNativeId = null;
 let playerState = null;
 let lastNativeState = null;
 let currentPosition = 0;
+// This is *playback history*, not the previous index of the sorted library.
+// A jump to track 20 must return to the last track actually HEARD.
 let history = [];
+const MAX_PLAY_HISTORY = 256;
+function rememberPlayed(id){
+  id=String(id||'');
+  if(!id || history[history.length-1]===id)return;
+  history.push(id);
+  if(history.length>MAX_PLAY_HISTORY)history.splice(0,history.length-MAX_PLAY_HISTORY);
+}
+let secondaryRefreshTimer=0;
+function scheduleSecondaryRefresh(immediate=false,delay=530){
+  clearTimeout(secondaryRefreshTimer);
+  if(immediate){renderQueue();syncLibraryPlayingMarkers();return;}
+  // Avoid creating dozens of album thumbnails and doing library DOM work in
+  // the *same frame* as a touch-up/horizontal card transition.
+  secondaryRefreshTimer=setTimeout(()=>{
+    secondaryRefreshTimer=0;
+    renderQueue();syncLibraryPlayingMarkers();
+  },530);
+}
 let libraryMode = 'albums';
 let libraryGroupCache = Object.create(null);
 let libraryLoaded = false;
@@ -337,26 +357,42 @@ function animateDeckTo(target){
 }
 // Keep the previous album visibly present while a new album's layers arrive.
 // This is a short-lived DOM snapshot, never another permanent pile of images.
+// A non-adjacent jump/return changes two different album stacks. Never clone
+// a six-cover stack: that used to duplicate decoded textures and stall WebView.
+// Keep just the existing front (already decoded) for a brief outgoing fade.
 function crossfadeAlbumScene(){
-  const stack=$('#stack');
-  if(!stack.children.length)return;
-  const previous=stack.cloneNode(true);
-  previous.removeAttribute('id');
-  previous.classList.add('stack-scene-old');
-  previous.setAttribute('aria-hidden','true');
-  previous.style.pointerEvents='none';
-  stack.parentElement.appendChild(previous);
-  // At most one snapshot, even on repeated quick switches.
-  stack.parentElement.querySelectorAll('.stack-scene-old').forEach(node=>{
-    if(node!==previous)node.remove();
-  });
-  const motion=previous.animate?.([
-    {opacity:1,transform:'translate3d(0,0,0) scale(1)'},
-    {opacity:0,transform:'translate3d(2%,0,0) scale(.985)'}
-  ],{duration:390,easing:'cubic-bezier(.2,.7,.25,1)',fill:'forwards'});
-  if(motion)motion.onfinish=()=>previous.remove();
-  else setTimeout(()=>previous.remove(),400);
+  // Routine adjacent transitions do not need an overlay; true history-return
+  // handoffs are handled by animateHistoryReturn() below.
 }
+let historyHandoffTimer=0;
+function animateHistoryReturn(previousArt){
+  const stack=$('#stack');
+  if(historyHandoffTimer){clearTimeout(historyHandoffTimer);historyHandoffTimer=0;}
+  // New cards come in at their correct right/back positions, not recycled from left.
+  stackMarkup();
+  muteCoverGlow();
+  stack.classList.add('history-return');
+  const ghost=previousArt && previousArt.isConnected ? previousArt : previousArt;
+  if(ghost){
+    ghost.className='album history-outgoing';
+    ghost.removeAttribute('style');
+    ghost.style.pointerEvents='none';
+    ghost.setAttribute('aria-hidden','true');
+    stack.appendChild(ghost);
+  }
+  stackAnimating=true;
+  historyHandoffTimer=setTimeout(()=>{
+    historyHandoffTimer=0;
+    ghost?.remove();
+    stack.classList.remove('history-return');
+    stackAnimating=false;
+    if(stackCards?.front?.dataset.id!==String(current))stackMarkup();
+    wakeCoverGlow(100);
+    if(queuedNavigation){const d=queuedNavigation;queuedNavigation=0;
+      requestAnimationFrame(()=>d>0?next():prev());}
+  },790);
+}
+
 function deckIdAt(offset){
   const p=index();
   return p<0||offset<0||offset>=order.length?null:order[(p+offset)%order.length];
@@ -612,7 +648,16 @@ function recycleCardInstant(card,id,role) {
   }
   // Visibility is restored only after the next paint; there is no travel from
   // the old position and no duplicate high-z artwork crossing the deck.
-  requestAnimationFrame(()=>{if(card.isConnected)card.classList.remove('recycle');});
+  if(role==='back4'){
+    card.classList.add('right-enter');
+    requestAnimationFrame(()=>{
+      if(!card.isConnected)return;
+      card.classList.remove('recycle');
+      requestAnimationFrame(()=>card.classList.remove('right-enter'));
+    });
+  } else {
+    requestAnimationFrame(()=>{if(card.isConnected)card.classList.remove('recycle');});
+  }
 }
 function updateStack(direction=0) {
   if(deckMode){leaveDeckMode();stackMarkup();return;}
@@ -628,7 +673,8 @@ function updateStack(direction=0) {
   // One layout flush at release (NEVER during pointermove) captures the exact
   // finger-driven pose. Previously .album.gesture survived the role change,
   // leaving transition:none on the cover and causing visible jumps.
-  stack.getBoundingClientRect();
+  // Do not force a synchronous layout immediately after a rapid touch gesture.
+  // Compositor keeps the last finger pose while roles transition.
   stack.classList.add('is-sliding');
   stack.classList.remove('gesture-active','preview-prev');
   const pos=index(),n=order.length;
@@ -683,11 +729,17 @@ function nativePlaylist() {
     id:String(t.id),uri:t.uri,title:t.title,artist:t.artist,album:t.album || ''
   }));
 }
-function choose(id, direction = 1, fromNative = false) {
+function choose(id, direction = 1, fromNative = false, options = {}) {
   id = String(id);
   if (!lookup.has(id)) return;
   const old = String(current);
   const changed = id !== old;
+  const oldPos=order.indexOf(old),newPos=order.indexOf(id),total=order.length;
+  const near=total>1 && (newPos===(oldPos+1)%total || oldPos===(newPos+1)%total);
+  const handoff=changed && !near && (options.historyReturn || deckMode || options.explicitJump);
+  // Save the OLD front image, not all six textures. In depth browsing, the
+  // selected visible layer is the scene the user is currently looking at.
+  const departing=handoff ? (deckMode ? deckCards.get(Math.round(deckPaintDepth)) || deckCards.get(0) : stackCards?.front) : null;
   if (changed) {
     const oldTrack=track(old), newTrack=track(id);
     const oldAlbum=oldTrack?.albumId || oldTrack?.album || oldTrack?.coverUri || '';
@@ -695,10 +747,9 @@ function choose(id, direction = 1, fromNative = false) {
     // The adjacent cards are already in the stack. Cloning the complete stack
     // on every album boundary doubled texture memory and stalled some WebViews.
     // Only non-adjacent selections need an inter-album scene crossfade.
-    const oldPos=order.indexOf(old),newPos=order.indexOf(id),count=order.length;
-    const adjacent=count>1 && (newPos===(oldPos+1)%count || oldPos===(newPos+1)%count);
-    if(deckMode || (!adjacent && oldAlbum!==newAlbum && oldAlbum && newAlbum))crossfadeAlbumScene();
-    if (!fromNative && direction > 0) history.push(old);
+    // Record a song that was truly heard, including jumps from the library.
+    // Never push a history-return onto itself or use the library's sort order.
+    if (!fromNative && !options.historyReturn && direction >= 0) rememberPlayed(old);
     current = id;
     currentPosition = 0;
     pendingSeek=null;
@@ -731,11 +782,17 @@ function choose(id, direction = 1, fromNative = false) {
       toast('Демо-обложка. Выбери настоящую музыку из библиотеки');
     }
   }
-  if (changed) updateStack(direction);
-  else { updateTimes(); }
+  if (changed) {
+    if(handoff)animateHistoryReturn(departing);
+    else updateStack(direction);
+  } else updateTimes();
   updatePlay();
-  renderQueue();
-  syncLibraryPlayingMarkers();
+  // Queue and library may contain hundreds of rows. Never paint them during
+  // a fast swipe animation. If the library is actually open, update promptly.
+  scheduleSecondaryRefresh(
+    $('#libraryPanel').classList.contains('open') || $('#overlay').classList.contains('open'),
+    handoff ? 840 : 530
+  );
 }
 function next() {
   if(stackAnimating){queuedNavigation=1;return;}
@@ -746,9 +803,10 @@ function next() {
 function prev() {
   if(stackAnimating){queuedNavigation=-1;return;}
   if (order.length < 2) return;
-  const candidate = history.length ? history.pop() : order[(index()-1+order.length)%order.length];
-  // A reverse selection must not push the song being left onto history.
-  choose(candidate,-1);
+  const actualPrevious=history.length ? history.pop() : null;
+  const candidate = actualPrevious && lookup.has(String(actualPrevious))
+    ? actualPrevious : order[(index()-1+order.length)%order.length];
+  choose(candidate,-1,false,{historyReturn:!!actualPrevious});
 }
 function upcomingIds() {
   const pos = index();
@@ -814,7 +872,13 @@ function putNext(id) {
   const rest=upcomingIds().filter(x=>x!==id);
   order=[String(current),id,...rest];
   refreshStackForQueue();
-  syncQueueToNative();
+  // Do NOT replace Media3's full playlist here. setMediaItems()+prepare()
+  // briefly pauses audio even if position is restored. A single move doesn't.
+  if(nativeQueueReady && native?.moveNextWithoutPause && track(id)?.uri){
+    native.moveNextWithoutPause(id);
+  }else if(nativeQueueReady){
+    syncQueueToNative();
+  }
   renderQueue();
   toast('Будет играть следующим');
   return true;
@@ -1326,7 +1390,6 @@ function resetCoverGesture(){
   const returningPrev=stack.classList.contains('preview-prev');
   // Capture the last finger pose just once on release; the main animation is
   // then handled by the compositor (transform only, no new artwork decode).
-  stack.getBoundingClientRect();
   stack.classList.remove('gesture-active');
   stack.classList.add('gesture-settling');
   panels.forEach(card=>{
@@ -1352,7 +1415,7 @@ stack.addEventListener('pointerdown',e=>{
   if(e.isPrimary===false || stackAnimating || stack.classList.contains('gesture-settling'))return;
   if(deckMode && deckTransitioning)stopDeckMotion();
   swipe={pointer:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0,axis:null,
-    width:stack.clientWidth,lastY:e.clientY,lastTime:performance.now(),velocity:0,
+    width:stack.clientWidth,lastY:e.clientY,lastTime:performance.now(),started:performance.now(),velocity:0,
     startDepth:deckMode?deckPaintDepth:0,depthValue:deckPaintDepth,painted:false,
     tapOffset:deckMode?Number(e.target.closest?.('.deck-card')?.dataset.offset):NaN};
   stack.setPointerCapture(e.pointerId);
@@ -1387,7 +1450,9 @@ stack.addEventListener('pointerup',e=>{
   if(!g||g.pointer!==e.pointerId)return;
   g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
-  if(g.axis==='horizontal' && !deckMode)paintCoverGesture();
+  // Fast flicks may have no rendered intermediate move. Avoid forcing one
+  // more batch of transforms on pointerup before starting the transition.
+  if(g.axis==='horizontal' && !deckMode && performance.now()-g.started>135)paintCoverGesture();
   swipe=null;
   // Re-enable rim opacity easing before the gesture commits a new playing cover.
   stack.classList.remove('gesture-active');
@@ -1396,7 +1461,7 @@ stack.addEventListener('pointerup',e=>{
     return;
   }
   if(g.axis==='horizontal'){
-    const accepted=Math.abs(g.dx)>Math.max(45,stack.clientWidth*.16) &&
+    const accepted=Math.abs(g.dx)>Math.max(45,g.width*.16) &&
       Math.abs(g.dx)>Math.abs(g.dy)*1.1;
     if(deckMode){
       paintDeck(deckDepth,false);
@@ -1454,6 +1519,9 @@ function nativePlaybackState(state) {
     if (current !== itemId && !track()?.url) {
       const oldIndex=index();
       const newIndex=order.indexOf(itemId);
+      // Media3 auto-advance is also a real listening-history event.
+      // JS-initiated transitions have pendingNativeId and were handled in choose.
+      if(current && newIndex!==oldIndex)rememberPlayed(current);
       const direction=(newIndex===(oldIndex+1)%order.length)?1:
         (oldIndex===(newIndex+1)%order.length)?-1:0;
       const oldAlbum=track(current)?.albumId || track(current)?.album || '';
@@ -1756,19 +1824,58 @@ function createAlbumTile(items) {
   tile.onclick=()=>openAlbum(items);
   return tile;
 }
-function appendBatched(box,items,make,chunk=80) {
+// Prevent detached search results from retaining observers and artwork nodes.
+// A new library render explicitly releases prior pagination observers.
+const libraryBatchObservers=new Set();
+function releaseLibraryBatchObservers(){
+  for(const entry of libraryBatchObservers){
+    if(typeof entry==='function')entry();
+    else entry.disconnect();
+  }
+  libraryBatchObservers.clear();
+}
+function appendBatched(box,items,make,chunk=65) {
   let shown=0;
-  const more=document.createElement('button');more.className='queue-more';
-  const add=()=>{
-    more.remove();
+  const sentinel=document.createElement('div');
+  sentinel.className='library-load-sentinel';
+  sentinel.setAttribute('aria-hidden','true');
+  let observer=null,loading=false;
+  const appendNext=()=>{
+    if(loading || shown>=items.length || !box.isConnected)return;
+    loading=true;
     const fragment=document.createDocumentFragment();
     const until=Math.min(items.length,shown+chunk);
     for(;shown<until;shown++)fragment.appendChild(make(items[shown]));
-    box.append(fragment);
-    if(shown<items.length){more.textContent='Показать ещё ('+(items.length-shown)+')';box.append(more);}
+    sentinel.remove();box.append(fragment);
+    if(shown<items.length)box.append(sentinel);
+    else if(observer){observer.disconnect();libraryBatchObservers.delete(observer);}
+    loading=false;
   };
-  more.onclick=add;add();
+  // Render first batch immediately; follow-up batches are appended only when
+  // scroll reaches the sentinel. 1,500 thumbnails never render in one frame.
+  // The actual scroll owner is #libraryPanel (not the document).
+  box.append(sentinel);
+  appendNext();
+  if(shown>=items.length)return;
+  if('IntersectionObserver' in window){
+    observer=new IntersectionObserver(entries=>{
+      if(!entries.some(x=>x.isIntersecting))return;
+      if(!box.isConnected){observer.disconnect();return;}
+      requestAnimationFrame(appendNext);
+    },{root:$('#libraryPanel'),rootMargin:'500px 0px',threshold:0});
+    observer.observe(sentinel);
+    libraryBatchObservers.add(observer);
+  }else{
+    const panel=$('#libraryPanel');
+    const onScroll=()=>{
+      if(!box.isConnected || shown>=items.length){panel.removeEventListener('scroll',onScroll);return;}
+      if(panel.scrollHeight-panel.scrollTop-panel.clientHeight<750)appendNext();
+    };
+    panel.addEventListener('scroll',onScroll,{passive:true});
+    libraryBatchObservers.add(()=>panel.removeEventListener('scroll',onScroll));
+  }
 }
+
 function openAlbum(items) {
   const songs=sortAlbumItems(items);
   if(!songs.length)return;
@@ -1793,6 +1900,7 @@ function openAlbum(items) {
 }
 function closeAlbum(){activeAlbumKey=null;$('#albumDetail').hidden=true;$('#libraryBrowse').hidden=false;}
 function renderSearchMatches() {
+  releaseLibraryBatchObservers();
   const box=$('#nativeLibraryList');box.replaceChildren();
   const term=searchTerm.trim().toLocaleLowerCase('ru');
   $('#libraryTabs').hidden=!!term;
@@ -1806,6 +1914,7 @@ function renderSearchMatches() {
   appendBatched(box,matches,t=>libraryRow(t),65);
 }
 function renderNativeLibrary(mode=libraryMode) {
+  releaseLibraryBatchObservers();
   if(mode!=='tracks')exitTrackSelection();
   libraryMode=mode;
   const tools=$('#libraryTrackTools');if(tools)tools.hidden=mode!=='tracks';
