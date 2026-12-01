@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.16: history-aware playback, seamless cover handoff, incremental library
+// The Gathering 0.17: history-first swipe preview and compositor-only transitions
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -56,6 +56,17 @@ function rememberPlayed(id){
   if(!id || history[history.length-1]===id)return;
   history.push(id);
   if(history.length>MAX_PLAY_HISTORY)history.splice(0,history.length-MAX_PLAY_HISTORY);
+}
+// The displayed left-side preview must match what Back will ACTUALLY play.
+// This function is called when constructing the stack, never during a frame.
+function previousPlayableId(forId=current){
+  const selected=String(forId);
+  for(let i=history.length-1;i>=0;i--){
+    const id=String(history[i]);
+    if(id!==selected && lookup.has(id))return id;
+  }
+  const pos=order.indexOf(selected);
+  return pos<0 || !order.length ? selected : order[(pos-1+order.length)%order.length];
 }
 let secondaryRefreshTimer=0;
 function scheduleSecondaryRefresh(immediate=false,delay=530){
@@ -355,42 +366,65 @@ function animateDeckTo(target){
   }
   deckMotionFrame=requestAnimationFrame(step);
 }
-// Keep the previous album visibly present while a new album's layers arrive.
-// This is a short-lived DOM snapshot, never another permanent pile of images.
-// A non-adjacent jump/return changes two different album stacks. Never clone
-// a six-cover stack: that used to duplicate decoded textures and stall WebView.
-// Keep just the existing front (already decoded) for a brief outgoing fade.
-function crossfadeAlbumScene(){
-  // Routine adjacent transitions do not need an overlay; true history-return
-  // handoffs are handled by animateHistoryReturn() below.
-}
+// Native callbacks and direct selections are never allowed to clone full
+// album scenes. An actual Back history jump is handled by transitionHistoryBack.
+function crossfadeAlbumScene(){}
 let historyHandoffTimer=0;
-function animateHistoryReturn(previousArt){
+function transitionHistoryBack(){
   const stack=$('#stack');
-  if(historyHandoffTimer){clearTimeout(historyHandoffTimer);historyHandoffTimer=0;}
-  // New cards come in at their correct right/back positions, not recycled from left.
-  stackMarkup();
-  muteCoverGlow();
-  stack.classList.add('history-return');
-  const ghost=previousArt && previousArt.isConnected ? previousArt : previousArt;
-  if(ghost){
-    ghost.className='album history-outgoing';
-    ghost.removeAttribute('style');
-    ghost.style.pointerEvents='none';
-    ghost.setAttribute('aria-hidden','true');
-    stack.appendChild(ghost);
+  const old=stackCards;
+  if(!old || old.prev?.dataset.id!==String(current)){
+    // Recover deterministically rather than animating the WRONG cover.
+    stackMarkup();return;
   }
+  if(stackTimer){clearTimeout(stackTimer);stackTimer=null;}
+  if(historyHandoffTimer){clearTimeout(historyHandoffTimer);historyHandoffTimer=0;}
+  if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
   stackAnimating=true;
+  muteCoverGlow();
+  stack.classList.add('is-sliding','history-switching');
+  stack.classList.remove('gesture-active','preview-prev','gesture-settling');
+  const p=index(),n=order.length;
+  const backs=[];
+  // Prepare only four incoming covers. No duplicated six-card scene, no
+  // per-layer stagger/flash; all of them fade into place together.
+  for(let k=4;k>=1;k--){
+    const id=order[(p+k)%n];
+    const card=makeStackCard(id,'back'+k);
+    card.classList.add('history-new-back');
+    backs[k]=card;
+    stack.appendChild(card);
+  }
+  // The actual previously played cover was PRELOADED on the left before the
+  // swipe started. It can therefore follow the finger and become the front.
+  setCardRole(old.prev,'front');
+  setCardRole(old.front,'leaving-right');
+  // Keep the old blue covers underneath only while the new yellow covers
+  // cross-fade; do not rebuild or recolour their bitmaps during pointermove.
+  for(const key of ['back1','back2','back3','back4']){
+    old[key].classList.add('history-old-back');
+    old[key].style.pointerEvents='none';
+  }
+  stackCards={front:old.prev,back1:backs[1],back2:backs[2],
+    back3:backs[3],back4:backs[4],prev:null};
+  const expected=stackCards.front;
   historyHandoffTimer=setTimeout(()=>{
     historyHandoffTimer=0;
-    ghost?.remove();
-    stack.classList.remove('history-return');
+    if(stackCards?.front!==expected)return;
+    for(const key of ['back1','back2','back3','back4'])old[key].remove();
+    old.front.remove();
+    for(const key of ['back1','back2','back3','back4'])
+      stackCards[key]?.classList.remove('history-new-back');
+    const previous=makeStackCard(previousPlayableId(),'prev-card');
+    stack.appendChild(previous);
+    stackCards.prev=previous;
+    stack.classList.remove('history-switching','is-sliding');
     stackAnimating=false;
-    if(stackCards?.front?.dataset.id!==String(current))stackMarkup();
-    wakeCoverGlow(100);
+    if(stackCards.front.dataset.id!==String(current))stackMarkup();
+    else{paintCoverAura(current);wakeCoverGlow(230);}
     if(queuedNavigation){const d=queuedNavigation;queuedNavigation=0;
       requestAnimationFrame(()=>d>0?next():prev());}
-  },790);
+  },420);
 }
 
 function deckIdAt(offset){
@@ -435,7 +469,7 @@ function restorePlayingCover(){
     return existing?.dataset.id===String(id)?existing:makeStackCard(id,'deck-card');
   });
   const oldPrev=stackCards?.prev;
-  const prevId=order[(p-1+n)%n];
+  const prevId=previousPlayableId();
   const prev=oldPrev?.dataset.id===String(prevId)?oldPrev:makeStackCard(prevId,'prev-card');
   for(const [offset,card] of deckCards){if(offset>4)card.remove();}
   if(!prev.isConnected)stack.appendChild(prev);
@@ -581,7 +615,7 @@ function selectDeckCover(offset){
     restorePlayingCover();return;
   }
   // Jumping to a viewed album cover is explicit. A vertical swipe never plays.
-  choose(id,offset>0?1:-1);
+  choose(id,1,false,{instantDeckSelect:true});
 }
 function settleDeckDepth(depth){
   // The deck stays on the selected song. A vertical gesture never starts audio.
@@ -614,7 +648,7 @@ function stackMarkup() {
   const cards={front:makeStackCard(current,'front'),
     back1:makeStackCard(at(1),'back1'),back2:makeStackCard(at(2),'back2'),
     back3:makeStackCard(at(3),'back3'),back4:makeStackCard(at(4),'back4'),
-    prev:makeStackCard(at(-1),'prev-card')};
+    prev:makeStackCard(previousPlayableId(),'prev-card')};
   const stack=$('#stack');
   stack.classList.remove('gesture-active','is-sliding','preview-prev','gesture-settling');
   stack.replaceChildren(cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
@@ -661,8 +695,9 @@ function recycleCardInstant(card,id,role) {
 }
 function updateStack(direction=0) {
   if(deckMode){leaveDeckMode();stackMarkup();return;}
-  updatePlayerChrome(!!direction);
   if(!direction || !stackCards || order.length<2){stackMarkup();return;}
+  // Text measurement and marquee setup must not compete with swipe release.
+  setTimeout(()=>{if(!deckMode)updatePlayerChrome(true);},75);
   if(stackAnimating){stackNeedsRebuild=true;return;}
   const old=stackCards;
   const match=direction>0 ? old.back1.dataset.id===String(current) : old.prev.dataset.id===String(current);
@@ -712,8 +747,24 @@ function updateStack(direction=0) {
     stackTimer=null;
     if(stackCards?.front!==expectedFront)return;
     stack.classList.remove('is-sliding');
-    if(direction>0)setCardRole(stackCards.prev,'prev-card');
-    recycleCardInstant(parkingCard,parkingId,parkingRole);
+    if(direction>0){
+      setCardRole(stackCards.prev,'prev-card');
+      // Do not repurpose the old LEFT-side history preview as a right-side
+      // card. A newly created back card starts at the right edge only AFTER
+      // the outgoing front has finished transitioning.
+      const arriving=makeStackCard(parkingId,'back4');
+      arriving.classList.add('recycle','right-enter');
+      stack.appendChild(arriving);
+      parkingCard.remove();
+      stackCards.back4=arriving;
+      requestAnimationFrame(()=>{
+        if(!arriving.isConnected)return;
+        arriving.classList.remove('recycle');
+        requestAnimationFrame(()=>arriving.classList.remove('right-enter'));
+      });
+    }else{
+      recycleCardInstant(parkingCard,previousPlayableId(),'prev-card');
+    }
     stackAnimating=false;
     if(stackNeedsRebuild || stackCards.front.dataset.id!==String(current)){
       stackNeedsRebuild=false;stackMarkup();
@@ -722,7 +773,7 @@ function updateStack(direction=0) {
     wakeCoverGlow(250);
     if(queuedNavigation){const dir=queuedNavigation;queuedNavigation=0;
       setTimeout(()=>dir>0?next():prev(),0);}
-  },480);
+  },400);
 }
 function nativePlaylist() {
   return order.map(id => track(id)).filter(t => t && t.uri).map(t => ({
@@ -736,10 +787,12 @@ function choose(id, direction = 1, fromNative = false, options = {}) {
   const changed = id !== old;
   const oldPos=order.indexOf(old),newPos=order.indexOf(id),total=order.length;
   const near=total>1 && (newPos===(oldPos+1)%total || oldPos===(newPos+1)%total);
-  const handoff=changed && !near && (options.historyReturn || deckMode || options.explicitJump);
-  // Save the OLD front image, not all six textures. In depth browsing, the
-  // selected visible layer is the scene the user is currently looking at.
-  const departing=handoff ? (deckMode ? deckCards.get(Math.round(deckPaintDepth)) || deckCards.get(0) : stackCards?.front) : null;
+  const historyJump=changed && options.historyReturn &&
+    newPos!==(oldPos-1+total)%total;
+  // A deliberate tap in the vertical deck is NOT a horizontal transition.
+  // Its selected card should be the front instantly, with no phantom album
+  // scene or staggered arriving covers.
+  const instantDeck=!!options.instantDeckSelect;
   if (changed) {
     const oldTrack=track(old), newTrack=track(id);
     const oldAlbum=oldTrack?.albumId || oldTrack?.album || oldTrack?.coverUri || '';
@@ -783,15 +836,19 @@ function choose(id, direction = 1, fromNative = false, options = {}) {
     }
   }
   if (changed) {
-    if(handoff)animateHistoryReturn(departing);
-    else updateStack(direction);
+    if(instantDeck){
+      leaveDeckMode();stackMarkup();
+    }else if(historyJump){
+      updatePlayerChrome(true);
+      transitionHistoryBack();
+    }else updateStack(direction);
   } else updateTimes();
   updatePlay();
   // Queue and library may contain hundreds of rows. Never paint them during
   // a fast swipe animation. If the library is actually open, update promptly.
   scheduleSecondaryRefresh(
     $('#libraryPanel').classList.contains('open') || $('#overlay').classList.contains('open'),
-    handoff ? 840 : 530
+    historyJump ? 530 : 530
   );
 }
 function next() {
@@ -1450,9 +1507,8 @@ stack.addEventListener('pointerup',e=>{
   if(!g||g.pointer!==e.pointerId)return;
   g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
-  // Fast flicks may have no rendered intermediate move. Avoid forcing one
-  // more batch of transforms on pointerup before starting the transition.
-  if(g.axis==='horizontal' && !deckMode && performance.now()-g.started>135)paintCoverGesture();
+  // Never repaint four moving layers synchronously on pointerup. The last
+  // composited gesture pose becomes the starting point of the transition.
   swipe=null;
   // Re-enable rim opacity easing before the gesture commits a new playing cover.
   stack.classList.remove('gesture-active');

@@ -592,48 +592,31 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
   opacity:0!important;
 }
 .stack .album.back4:not(.recycle){transition:transform 420ms cubic-bezier(.16,.78,.22,1),opacity 400ms ease!important;}
-/* The old decoded front is the only retained outgoing texture. */
-.stack .album.history-outgoing{
-  z-index:12!important;visibility:visible!important;pointer-events:none!important;
-  transform:translate3d(0,0,0) scale(1);
-  opacity:1!important;transition:none!important;background:transparent!important;box-shadow:none!important;
-  animation:tg-history-out .61s cubic-bezier(.18,.75,.22,1) both!important;
+/* v0.17: replay history from the REAL previous cover already preloaded
+   at the left. Incoming background album art cross-fades over the existing
+   stack, not a series of staggered transforms or alpha-flashing card nodes. */
+.stack.history-switching .album.leaving-right{
+  z-index:8!important;transform:translate3d(113%,0,0) rotate(8deg) scale(.94)!important;
+  opacity:0!important;pointer-events:none!important;
 }
-@keyframes tg-history-out{
-  0%{transform:translate3d(0,0,0) scale(1)}
-  100%{transform:translate3d(13%,3%,0) scale(.94)}
+.stack.history-switching .album.history-old-back{pointer-events:none!important;}
+.stack.history-switching .album.history-new-back{
+  background:transparent!important;box-shadow:none!important;pointer-events:none!important;
 }
-/* Existing .front/.back classes intentionally force opacity:1 for normal
-   horizontal gestures. Fade only the IMAGE child here, not the card node. */
-.stack.history-return .album.history-outgoing > .cover-image,
-.stack.history-return .album.history-outgoing > .cover-rim{
-  animation:tg-history-picture-out .61s ease both!important;
+.stack.history-switching .album.history-new-back > .cover-image{
+  animation:tg-back-arrive 370ms ease-out both!important;
 }
-@keyframes tg-history-picture-out{0%{opacity:1}100%{opacity:0}}
-.stack.history-return .album:not(.history-outgoing) > .cover-image{
-  animation:tg-history-picture-in .55s ease both!important;
-  animation-delay:var(--reveal-delay,0ms)!important;
+@keyframes tg-back-arrive{from{opacity:0}to{opacity:1}}
+/* No fade of the *whole* cover during horizontal swipes: a front image
+   must remain opaque while translating. */
+.stack.is-sliding:not(.history-switching) .album:not(.recycle){
+  transition:transform 390ms cubic-bezier(.22,.78,.24,1)!important;
 }
-@keyframes tg-history-picture-in{0%{opacity:0}100%{opacity:1}}
-.stack.history-return .album.front,
-.stack.history-return .album.back1,
-.stack.history-return .album.back2,
-.stack.history-return .album.back3,
-.stack.history-return .album.back4{--reveal-delay:0ms;
-  animation:tg-history-reveal .55s cubic-bezier(.2,.82,.22,1) both!important;
-  transition:none!important;
+.stack .album.back4.right-enter{
+  transform:translate3d(30%,-24%,0) scale(.78)!important;
+  opacity:0!important;
 }
-.stack.history-return .album.back4{--reveal-delay:0ms;--from:translate3d(32%,-17%,0) scale(.72);--to:translate3d(0,-24%,0) scale(.80);animation-delay:0ms!important}
-.stack.history-return .album.back3{--reveal-delay:45ms;--from:translate3d(30%,-12%,0) scale(.77);--to:translate3d(0,-20%,0) scale(.85);animation-delay:45ms!important}
-.stack.history-return .album.back2{--reveal-delay:90ms;--from:translate3d(28%,-7%,0) scale(.82);--to:translate3d(0,-15%,0) scale(.90);animation-delay:90ms!important}
-.stack.history-return .album.back1{--reveal-delay:135ms;--from:translate3d(25%,0,0) scale(.87);--to:translate3d(0,-8%,0) scale(.95);animation-delay:135ms!important}
-.stack.history-return .album.front{--reveal-delay:170ms;--from:translate3d(22%,7%,0) scale(.92);--to:translate3d(0,0,0) scale(1);animation-delay:170ms!important}
-@keyframes tg-history-reveal{
-  0%{opacity:0;transform:var(--from)}
-  100%{opacity:1;transform:var(--to)}
-}
-.stack.history-return ~ #title{animation:tg-history-caption .6s ease both;}
-@keyframes tg-history-caption{0%{opacity:.08;transform:translateY(8px)}100%{opacity:1;transform:translateY(0)}}
+.stack .album.back4:not(.recycle){transition:transform 360ms cubic-bezier(.16,.78,.22,1),opacity 340ms ease!important;}
 /* The placeholder remains in the app's copper palette, never gray. */
 .library-search-wrap #librarySearch::placeholder{color:#c6a58d;opacity:.63;}
 /* An inert element used by IntersectionObserver for scroll-driven pagination. */

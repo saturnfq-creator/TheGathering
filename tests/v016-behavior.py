@@ -33,8 +33,8 @@ with sync_playwright() as p:
     page.wait_for_timeout(800)
     page.evaluate("prev()")
     assert page.evaluate('String(current)')=='0'
-    assert page.evaluate('stack.classList.contains("history-return")')
-    assert page.evaluate('stack.querySelectorAll(".history-outgoing").length')==1
+    assert page.evaluate('stack.classList.contains("history-switching")')
+    assert page.evaluate('stack.querySelectorAll(".history-new-back").length')==4
     page.wait_for_timeout(850)
     assert page.evaluate('!stackAnimating')
     assert page.evaluate('stackCards.front.dataset.id')=='0'
@@ -52,5 +52,5 @@ with sync_playwright() as p:
     assert next_batch>first,(first,next_batch)
     assert page.evaluate("getComputedStyle(document.querySelector('#librarySearch'),'::placeholder').color")!='rgb(128, 128, 128)'
     assert not errors, errors
-    print('PASS v0.16: O(1) next, true playback history, animated nonadjacent return, automatic library load',first,next_batch)
+    print('PASS v0.16: O(1) next, true playback history, history-aware nonadjacent return, automatic library load',first,next_batch)
     browser.close()

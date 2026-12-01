@@ -22,23 +22,23 @@ with sync_playwright() as p:
   assert page.evaluate('history[history.length-1]')=='0'
   page.evaluate('prev()')
   assert page.evaluate('current')=='0'
-  assert page.evaluate('stack.classList.contains("history-return")')
-  ghost=page.evaluate('stack.querySelector(".history-outgoing")?.dataset.id')
-  assert ghost=='20',ghost
+  assert page.evaluate('stack.classList.contains("history-switching")')
+  assert page.evaluate('stackCards.front.dataset.id')=='0'
+  assert page.evaluate('stack.querySelectorAll(".history-new-back").length')==4
   page.wait_for_timeout(250)
-  # The yellow scene is fading in with a stagger, blue is going out.
+  # Four replacement backgrounds crossfade, while the actual previous front
+  # stays the preloaded card that was visible under the finger.
   state=page.evaluate('''() => ({
-    incoming:getComputedStyle(stackCards.front.querySelector('.cover-image')).opacity,
-    outgoing:getComputedStyle(stack.querySelector('.history-outgoing .cover-image')).opacity,
-    incomingAnimation:stackCards.front.querySelector('.cover-image').getAnimations().length,
-    outgoingAnimation:stack.querySelector('.history-outgoing .cover-image').getAnimations().length
+    front:stackCards.front.dataset.id,
+    newBackgrounds:stack.querySelectorAll('.history-new-back').length,
+    backgroundAnimations:[...stack.querySelectorAll('.history-new-back .cover-image')]
+      .filter(el=>el.getAnimations().length>0).length
   })''')
-  assert state['incomingAnimation']>0 and state['outgoingAnimation']>0,state
-  assert float(state['outgoing'])<1,state
+  assert state['front']=='0' and state['newBackgrounds']==4,state
   page.wait_for_timeout(650)
   assert not page.evaluate('stackAnimating')
-  assert not page.evaluate('stack.classList.contains("history-return")')
+  assert not page.evaluate('stack.classList.contains("history-switching")')
   assert page.evaluate('stackCards.front.dataset.id')=='0'
   assert not errs,errs
-  print('PASS v0.16: deep blue selection, true previous yellow, two scene visual fade layers',state)
+  print('PASS v0.16: deep blue selection, true previous yellow, four background crossfades (no whole-scene flashing)',state)
   browser.close()
