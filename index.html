@@ -1,0 +1,690 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#2c241f"><title>The Gathering — Плеер</title><style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#111;color:#f7f3e8;font-family:Arial,Helvetica,sans-serif;overscroll-behavior:none}button{font:inherit;color:inherit;cursor:pointer} .screen{position:relative;width:min(100vw,520px);height:100dvh;height:100svh;min-height:540px;max-height:1125px;margin:auto;overflow:hidden;border-radius:min(6vw,44px);container-type:inline-size;background:radial-gradient(ellipse 68% 38% at 51% 56%,var(--glow,#98907a) 0%,#554b3b 44%,transparent 88%),linear-gradient(155deg,#2b211c,#43372d 46%,#2a211c 90%);transition:background .7s}
+.header{position:absolute;top:3.5%;left:6.2%;right:7.7%;z-index:10}.eyebrow{font-size:2.6cqw;font-weight:700;color:#bbb2a7;letter-spacing:.04em}.topline{display:flex;justify-content:space-between;align-items:center;margin-top:3.5%}.switcher{border:0;background:transparent;font-size:3.3cqw;padding:0;color:#e6ddd0}.queue-button{width:8cqw;height:8cqw;background:none;border:0;display:grid;gap:.65cqw;align-content:center;justify-items:center}.queue-button i{display:block;width:7.5cqw;height:1.35cqw;border-radius:100px;background:linear-gradient(#aaa398,#777269);border:1px solid #d0c7b65a}
+.stack{position:absolute;top:17.8%;left:11.5%;width:77%;aspect-ratio:1;touch-action:pan-y;user-select:none;perspective:900px;z-index:4}.album{position:absolute;inset:0;border-radius:16%;overflow:hidden;box-shadow:0 14px 35px #0006;will-change:transform,opacity,filter;transition:transform .55s cubic-bezier(.22,.8,.2,1),filter .55s,opacity .55s;background:#42332f}.album img{width:100%;height:100%;object-fit:cover;display:block}.album .art{width:100%;height:100%;display:grid;place-items:center;background:radial-gradient(circle at 30% 22%,var(--a),transparent 48%),radial-gradient(circle at 74% 80%,var(--b),transparent 56%),linear-gradient(120deg,#28232c,#4a3736)}.art span{font-size:22cqw;opacity:.32;font-weight:900;transform:rotate(-18deg)}.album.back2{z-index:1;transform:translateY(-16%) scale(.89);filter:blur(9px) brightness(.43);opacity:.8}.album.back1{z-index:2;transform:translateY(-9%) scale(.95);filter:blur(5px) brightness(.72)}.album.front{z-index:3;transform:translate(0,0) scale(1);filter:none;touch-action:pan-y}.album.out-left{transform:translateX(-130%) rotate(-14deg) scale(.9);opacity:0}.album.out-right{transform:translateX(130%) rotate(14deg) scale(.9);opacity:0}.album.dragging{transition:none}
+.track-title{position:absolute;top:55%;left:5%;right:5%;font-size:6.2cqw;line-height:1.15;text-align:center;font-weight:800;letter-spacing:-.15cqw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:3;text-shadow:0 1px 12px #0003}
+.timeline{position:absolute;top:64.3%;left:11.3%;width:77.4%;height:8%;border:1px solid #e7d6b6a8;border-radius:100px;overflow:hidden;background:#554b3a;box-shadow:inset 0 1px #fff7,0 4px 18px #0002;isolation:isolate;cursor:crosshair}.timeline canvas{width:100%;height:100%;display:block;position:absolute;inset:0}.play{position:absolute;top:64.7%;left:12.8%;height:7.2%;aspect-ratio:1;border:1px solid #ffffff9c;border-radius:50%;z-index:7;background:linear-gradient(130deg,#ffffff4f,#eee4c422 45%,#514c3e50);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);display:grid;place-items:center;box-shadow:inset 0 1px #fff8}.play svg{width:48%;height:48%;fill:#625f54b9;stroke:#625f54b9}.times{position:absolute;top:73.5%;left:14.3%;right:11.4%;display:flex;justify-content:space-between;font-size:2.75cqw;color:#bbb3a6}.actions{position:absolute;top:75%;left:11.4%;right:10.8%;display:flex;align-items:center;justify-content:space-between}.action{width:12cqw;height:12cqw;border:0;background:transparent;display:grid;place-items:center;color:#c7c1b3}.action svg{width:10cqw;height:10cqw;stroke:currentColor;stroke-width:1.9;fill:none;stroke-linejoin:round;stroke-linecap:round}.action.liked{background:#77706466;border:1px solid #bfb8a9;border-radius:50%;color:#f4e4d0}.action.liked svg{fill:#e7b0a5;stroke:#f3d1c5}.action.shuffle-on{color:#f7dfad}
+.overlay{position:absolute;inset:0;background:#0d0b0ac4;z-index:20;opacity:0;pointer-events:none;transition:opacity .25s}.overlay.open{opacity:1;pointer-events:auto}.sheet{position:absolute;left:0;right:0;bottom:0;height:73%;background:linear-gradient(155deg,#40372e,#211e1c);border-radius:8cqw 8cqw 0 0;border-top:1px solid #ffffff55;transform:translateY(110%);transition:transform .35s cubic-bezier(.2,.8,.2,1);padding:6% 6% 7%;display:flex;flex-direction:column;gap:3%;box-shadow:0 -12px 60px #0008}.overlay.open .sheet{transform:translateY(0)}.sheet-header{display:flex;justify-content:space-between;align-items:center}.sheet-header h2{font-size:5.5cqw;margin:0}.close{border:0;background:#ffffff24;border-radius:50%;width:9cqw;height:9cqw;font-size:5cqw}.hint{font-size:2.9cqw;color:#bcb2a4}.queue-list{overflow:auto;min-height:0;flex:1;scrollbar-width:none;touch-action:pan-y}.queue-item{display:flex;align-items:center;gap:3cqw;padding:2.1cqw 1cqw;border-bottom:1px solid #ffffff20;background:transparent;border-radius:3cqw;transition:background .15s;touch-action:pan-y}.queue-item.dragging{opacity:.5;background:#b9a88b44}.queue-cover{width:11cqw;height:11cqw;flex-shrink:0;border-radius:2.4cqw;overflow:hidden;background:linear-gradient(135deg,#b88990,#39342f)}.queue-cover img{width:100%;height:100%;object-fit:cover}.queue-label{flex:1;min-width:0}.queue-label strong{display:block;font-size:3.2cqw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.queue-label small{font-size:2.65cqw;color:#b7afa4;display:block;margin-top:1cqw}.handle{font-size:5.5cqw;color:#b6ada0;cursor:grab;touch-action:none;padding:2cqw}.empty{padding:6%;font-size:3.1cqw;color:#bdb3a6}.add{border:1px solid #bfb5a2;border-radius:100px;background:#9c907e38;padding:2.5cqw 4cqw;font-size:3cqw}.foot{display:flex;gap:2cqw;justify-content:space-between;align-items:center}.foot span{font-size:2.6cqw;color:#bcb1a4}.toast{position:absolute;bottom:13%;left:10%;right:10%;background:#171512e9;padding:3cqw;border:1px solid #ffffff3b;border-radius:3cqw;text-align:center;z-index:30;font-size:3cqw;display:none}
+@media(max-width:520px){.screen{width:100vw;border-radius:0;height:100dvh;height:100svh;max-height:none}}
+@media(min-width:521px){.screen{height:min(100dvh,1125px)}}
+@media(max-height:700px) and (orientation:portrait){
+.header{top:2.5%}.stack{top:15.5%;width:min(70%,calc((100cqh - 300px)*.95));left:15%}
+.track-title{top:52%;font-size:5.6cqw}.timeline{top:62%;height:7%}.play{top:62.35%;height:6.3%}.times{top:70.5%}.actions{top:74%}
+}
+@media(orientation:landscape) and (max-height:560px){
+.screen{width:min(100vw,900px);max-width:900px;height:100svh;max-height:none}
+.header{top:3%;left:4%;right:4%}.stack{top:15%;left:36%;width:min(43vh,43vw);}.track-title{top:16%;left:5%;right:58%;font-size:4.3cqw;white-space:normal}.timeline{top:58%;left:5%;width:26%;height:10%}.play{top:58.7%;left:6%;height:8%}.times{top:69%;left:6%;right:69%}.actions{top:76%;left:7%;right:69%}
+}
+
+.bottom-nav{position:absolute;left:4%;right:4%;bottom:max(1.2%,env(safe-area-inset-bottom));height:12cqw;min-height:58px;border-radius:7cqw;background:linear-gradient(155deg,#41413fe8,#292927f2);border:1px solid #ffffff12;display:flex;align-items:center;justify-content:space-around;z-index:12;box-shadow:0 -5px 25px #0003}
+.nav-item{flex:1;height:100%;border:0;background:transparent;color:#aaa69d;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:clamp(10px,2.3cqw,13px)}
+.nav-item svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.nav-item.active{color:#f0a06d}
+.library-panel{position:absolute;inset:0 0 0;background:linear-gradient(155deg,#27231f,#171717);z-index:15;padding:9% 6% 26%;display:none;overflow:auto}
+.library-panel.open{display:block}
+.library-panel h2{font-size:7cqw;margin:0 0 5%}
+.library-panel .library-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #ffffff20;background:none;border-left:0;border-right:0;border-top:0;width:100%;text-align:left}
+.library-panel .library-row img,.library-panel .placeholder{width:52px;height:52px;border-radius:12px;object-fit:cover;background:linear-gradient(135deg,#9b7d83,#35302d)}
+.library-panel .close-library{position:absolute;right:6%;top:4%;border:0;border-radius:50%;background:#ffffff22;width:38px;height:38px;font-size:22px}
+
+/* v0.2 stability pass: keep the original glass aesthetic, but not full-cover GPU blurring */
+.album{will-change:auto;transition:none;backface-visibility:hidden;}
+.album .art{position:absolute;inset:0;}
+.album img{position:absolute;inset:0;}
+.album.back1{filter:brightness(.71);opacity:.92;transform:translateY(-9%) scale(.95);-webkit-mask-image:radial-gradient(ellipse at center,#000 84%,transparent 100%);mask-image:radial-gradient(ellipse at center,#000 84%,transparent 100%);}
+.album.back2{filter:brightness(.55);opacity:.8;transform:translateY(-15%) scale(.89);-webkit-mask-image:radial-gradient(ellipse at center,#000 82%,transparent 100%);mask-image:radial-gradient(ellipse at center,#000 82%,transparent 100%);}
+.album.front{filter:none;opacity:1;}
+.timeline{touch-action:none;cursor:pointer;}
+.handle{touch-action:none;user-select:none;cursor:grab;padding:4px 7px;font-size:6cqw;line-height:1;}
+.queue-item.drop-target{background:#b8a88e44;outline:1px solid #ffffff35;}
+.queue-caption{font-size:2.7cqw;font-weight:700;letter-spacing:.09em;color:#b7aa9b;margin-top:1%;}
+.queue-now{border:1px solid #ffffff22;border-radius:4cqw;background:#ffffff0a;}
+.queue-current{border-bottom:none;}
+.queue-playing{font-size:3.5cqw;color:#eedcc0;letter-spacing:-2px;}
+.queue-more{display:block;width:100%;padding:14px 8px;border:1px solid #ffffff30;background:#ffffff12;border-radius:13px;margin:10px 0;color:#e5d9c8;}
+.library-tabs{display:flex;gap:6px;margin:0 0 14px;position:sticky;top:-4px;z-index:3;padding:8px 0;background:#26221fe8;}
+.library-tabs[hidden]{display:none;}
+.lib-tab{border:1px solid #ffffff24;border-radius:18px;padding:9px 11px;background:#3c3935;color:#bbb0a5;font-size:clamp(11px,2.5cqw,14px);flex:1;}
+.lib-tab.active{background:#d7bca0;color:#332822;font-weight:700;}
+.library-group{border-bottom:1px solid #ffffff20;padding:2px 0;}
+.library-group summary{display:flex;align-items:center;gap:11px;padding:12px 0;cursor:pointer;list-style:none;}
+.library-group summary::-webkit-details-marker{display:none;}
+.group-label{flex:1;min-width:0;}
+.group-label strong,.group-label small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.group-label strong{font-size:clamp(14px,3.4cqw,17px);}
+.group-label small,.library-row small{font-size:clamp(11px,2.6cqw,13px);color:#aaa39b;margin-top:4px;}
+.group-arrow{font-size:24px;color:#bdb4a6;}
+.library-group[open] .group-arrow{transform:rotate(180deg);}
+.group-tracks{padding-left:10px;background:#ffffff08;border-radius:15px;}
+.lib-cover{position:relative;flex-shrink:0;display:block;width:52px;height:52px;border-radius:11px;overflow:hidden;background:#3a302e;}
+.lib-cover .art{position:absolute;inset:0;}
+.lib-cover .art span{font-size:29px;}
+.lib-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.library-row span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.library-row strong{font-size:clamp(13px,3.2cqw,16px);}
+.search-input{display:block;width:100%;padding:14px;border-radius:24px;background:#292929;color:white;border:1px solid #777;outline:none;margin:4px 0 14px;}
+.muted{color:#bfb7a9;line-height:1.45;}
+
+/* v0.3: compositor-only cover motion, stable four-card stack. No image-wide blur. */
+.screen{background:radial-gradient(ellipse 82% 43% at 50% 26%,#53483d 0%,#3d322a 52%,transparent 100%),linear-gradient(155deg,#2b211c,#40352c 46%,#2a211c 90%);transition:none}
+.album{will-change:transform,opacity;transition:transform 480ms cubic-bezier(.20,.78,.19,1),opacity 480ms ease;backface-visibility:hidden;contain:paint;filter:none !important;}
+.album.back2{z-index:1;transform:translate3d(0,-15%,0) scale(.89);opacity:.69;filter:none!important;mask-image:radial-gradient(ellipse at center,#000 84%,transparent 99%);-webkit-mask-image:radial-gradient(ellipse at center,#000 84%,transparent 99%)}
+.album.back1{z-index:2;transform:translate3d(0,-8%,0) scale(.95);opacity:.91;filter:none!important;mask-image:radial-gradient(ellipse at center,#000 87%,transparent 100%);-webkit-mask-image:radial-gradient(ellipse at center,#000 87%,transparent 100%)}
+.album.front{z-index:3;transform:translate3d(0,0,0) scale(1);opacity:1;mask-image:none;-webkit-mask-image:none;}
+.album.prev-card{z-index:4;transform:translate3d(105%,0,0) rotate(8deg) scale(.94);opacity:0;pointer-events:none;}
+.album.leaving-left{z-index:5;transform:translate3d(-113%,0,0) rotate(-8deg) scale(.94);opacity:0;pointer-events:none;}
+.album.dragging,.album.recycle{transition:none!important;}
+.album.recycle{opacity:0!important;}
+.stack{perspective:none;touch-action:pan-y;}
+.timeline{background:#5b5245;box-shadow:inset 0 2px 4px #fff5,0 7px 24px #0004;}
+.timeline canvas{filter:blur(3.5px) saturate(1.12);transform:scale(1.025);transform-origin:center;}
+.timeline:after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(175deg,#ffffff28 0%,#ffffff0c 35%,transparent 53%,#21140d2b 100%);box-shadow:inset 0 1px 2px #fff5;}
+/* Navigation must remain above library, while panels stop before navigation. */
+.bottom-nav{z-index:25;}
+.overlay{z-index:30;}
+.library-panel{z-index:14;bottom:calc(max(1.2%,env(safe-area-inset-bottom)) + max(58px,12cqw) + 10px);padding:7% 5% 10%;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;}
+.library-panel h2{margin:0;font-size:7cqw;}
+.library-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+.library-panel .close-library{position:static;flex-shrink:0;}
+.library-search-wrap{position:relative;display:flex;align-items:center;margin:0 0 14px;border-radius:24px;background:#ffffff11;border:1px solid #ffffff32;padding:0 12px;min-height:50px;}
+.library-search-wrap svg{width:20px;height:20px;fill:none;stroke:#d7c9b9;stroke-width:1.8;flex-shrink:0;}
+.library-search-wrap .search-input{flex:1;min-width:0;border:0;background:transparent;margin:0;padding:14px 10px;font-size:clamp(13px,3.2cqw,17px);}
+.library-search-wrap #clearSearch{border:0;background:none;color:#e8dbca;font-size:23px;}
+.library-tabs{position:relative;top:auto;background:none;margin:0 0 14px;padding:0;}
+.lib-tab{min-height:40px;}
+.album-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 13px;padding:2px 0 20px;}
+.album-grid>.queue-more{grid-column:1/-1;}
+.album-tile{display:block;min-width:0;background:transparent;border:0;text-align:left;padding:0;color:inherit;}
+.album-tile-art{position:relative;display:block;width:100%;aspect-ratio:1;overflow:hidden;border-radius:17px;background:linear-gradient(130deg,#9d858c,#463b36);box-shadow:0 7px 19px #0004;}
+.album-tile-art .art,.album-tile-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.album-tile-art .art span{font-size:11cqw;}
+.album-tile strong,.album-tile small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.album-tile strong{font-size:clamp(13px,3.4cqw,17px);margin-top:9px;}
+.album-tile small{font-size:clamp(11px,2.6cqw,14px);margin-top:3px;color:#b7ada1;}
+.album-detail[hidden],.library-tabs[hidden],.library-search-wrap [hidden]{display:none!important;}
+.album-back{background:none;border:0;color:#e3c4a5;font-size:clamp(14px,3.3cqw,17px);padding:4px 0 16px;}
+.album-hero{display:flex;align-items:center;gap:16px;margin:0 0 16px;}
+.album-hero .album-tile-art{width:40%;flex-shrink:0;border-radius:16px;}
+.album-hero h3{font-size:clamp(17px,5cqw,25px);margin:0 0 8px;line-height:1.1;overflow-wrap:anywhere;}
+.album-hero p{color:#c7baac;font-size:clamp(12px,2.9cqw,15px);margin:0;}
+.album-detail-actions{display:flex;gap:10px;margin:10px 0 16px;flex-wrap:wrap;}
+.album-play{border:0;background:#dec1a5;color:#2a211d;border-radius:24px;padding:12px 17px;font-weight:700;flex:1;}
+.album-queue{border:1px solid #b9aa994f;background:#ffffff13;border-radius:24px;padding:12px;flex:1;}
+.album-detail .library-row,.library-panel .library-row{position:relative;min-height:71px;display:flex;align-items:center;gap:11px;width:100%;padding:9px 2px;text-align:left;}
+.library-panel .library-row{border:0;border-bottom:1px solid #ffffff20;background:none;}
+.lib-row-main{min-width:0;flex:1;border:0;background:transparent;text-align:left;color:inherit;display:flex;align-items:center;gap:11px;padding:0;}
+.lib-track-info{min-width:0;flex:1;overflow:hidden;}
+.lib-track-info strong,.lib-track-info small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.lib-more{width:36px;height:44px;flex-shrink:0;background:transparent;border:0;font-size:24px;color:#e1d5c8;display:grid;place-items:center;}
+.track-menu-overlay{position:absolute;inset:0;z-index:40;background:#0e0b09b8;display:none;align-items:flex-end;}
+.track-menu-overlay.open{display:flex;}
+.track-menu-sheet{width:100%;padding:22px 6% max(20px,env(safe-area-inset-bottom));border-radius:26px 26px 0 0;background:linear-gradient(145deg,#473d34,#24201d);border-top:1px solid #ffffff45;box-shadow:0 -13px 40px #0006;}
+.track-menu-title{font-size:clamp(14px,3.4cqw,17px);font-weight:700;margin-bottom:15px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.track-menu-action,.track-menu-dismiss{display:block;width:100%;text-align:left;padding:15px 12px;border:0;border-top:1px solid #ffffff1a;background:transparent;font-size:clamp(14px,3.3cqw,17px);}
+.track-menu-dismiss{text-align:center;border-radius:16px;background:#ffffff14;margin-top:12px;}
+@media(orientation:landscape) and (max-height:560px){.bottom-nav{height:51px;min-height:51px}.library-panel{bottom:62px;padding-top:3%}.album-grid{grid-template-columns:repeat(3,minmax(0,1fr));}}
+@media(prefers-reduced-motion:reduce){.album{transition-duration:50ms!important}.screen{transition:none}}
+
+/* v0.4 – restrained glass, gesture continuity and compositor-safe micro-interactions */
+html,body,.screen{ -webkit-tap-highlight-color:transparent; }
+button,input,textarea,summary,[role="button"]{ -webkit-tap-highlight-color:transparent; }
+button:focus,button:active,input:focus{ outline:none; }
+button:focus-visible,.handle:focus-visible{ outline:1px solid #f2d5a7a6; outline-offset:2px; }
+button,svg{-webkit-user-select:none;user-select:none;}
+.stack{isolation:isolate;}
+.stack::before{content:"";position:absolute;z-index:0;inset:-8% -9% -5%;pointer-events:none;
+  border-radius:35%;background:radial-gradient(ellipse at 50% 53%,#e0bfa769 0%,#d6ac8450 39%,transparent 74%);
+  filter:blur(19px);opacity:.55;}
+.album{transition:transform 520ms cubic-bezier(.18,.78,.2,1),opacity 520ms cubic-bezier(.18,.78,.2,1);
+  -webkit-transform:translateZ(0);transform:translateZ(0);}
+.album.gesture{transition:none!important;will-change:transform,opacity;}
+.album.back1,.album.back2{will-change:auto;}
+.album.prev-card{z-index:4;transform:translate3d(105%,0,0) rotate(8deg) scale(.94);opacity:0;}
+.album.leaving-left{transform:translate3d(-114%,0,0) rotate(-8deg) scale(.94);opacity:0;}
+.album.recycle{transition:none!important;opacity:0!important;}
+.track-title{white-space:nowrap;text-overflow:clip;}
+.track-title #titleInner{display:inline-block;min-width:100%;white-space:nowrap;will-change:auto;}
+.track-title.marquee #titleInner{min-width:0;animation:titleMarquee 10s linear infinite;will-change:transform;}
+@keyframes titleMarquee{0%,14%{transform:translateX(0)}45%,66%{transform:translateX(calc(-1 * var(--title-overflow,0px)))}95%,100%{transform:translateX(0)}}
+.actions{justify-content:flex-start;}
+.timeline{overflow:hidden;border-color:#f3d5a78a;box-shadow:inset 0 2px 3px #fff7,
+  0 0 10px #eac99f63,0 0 29px #b79b7752,0 6px 17px #0006;}
+.timeline canvas{filter:blur(1.15px) saturate(1.19);transform:none;border-radius:inherit;}
+.timeline::after{background:linear-gradient(175deg,#ffffff31 0%,#ffffff08 35%,transparent 60%,#130f102e 100%);}
+.bottom-nav{background:linear-gradient(150deg,#a99f9260,#655e5780 42%,#2828249e);border:1px solid #ffffff61;
+  -webkit-backdrop-filter:blur(13px) saturate(1.25);backdrop-filter:blur(13px) saturate(1.25);
+  box-shadow:inset 0 1px 1px #ffffff48,0 8px 26px #0005,0 0 21px #e0c6ac20;}
+.bottom-nav .nav-item.active{color:#efd4b3;}
+.queue-list{overscroll-behavior:contain;}
+.queue-item{position:relative;transform:translate3d(0,0,0);}
+.queue-item.drop-gap{background:linear-gradient(100deg,#cfb59624,#aa8d6d17);
+  border:1px dashed #e8d2b665;box-shadow:inset 0 0 14px #d9b99916;opacity:.60;}
+.queue-item.drop-gap>*{opacity:.16;}
+.queue-drag-ghost{position:fixed!important;z-index:200;pointer-events:none;
+  border:1px solid #f7dfbb77!important;background:linear-gradient(115deg,#675747f5,#504537f7)!important;
+  border-radius:15px;box-shadow:0 12px 35px #0008,0 0 18px #e0b98742;opacity:.98;
+  will-change:transform;touch-action:none;}
+.queue-drag-ghost .handle{cursor:grabbing;}
+@media(prefers-reduced-motion:reduce){.track-title.marquee #titleInner{animation:none;}
+  .album:not(.gesture){transition-duration:110ms!important}}
+
+/* v0.5: interactive sheet, bounded deck and discreet waveform optics */
+.stack{touch-action:none;}
+.album.prev-card{transform:translate3d(-105%,0,0) rotate(-8deg) scale(.94);}
+.album.leaving-right{z-index:3;transform:translate3d(108%,0,0) rotate(8deg) scale(.94);opacity:0;}
+.album.deck-card{filter:none!important;mask-image:none!important;-webkit-mask-image:none!important;
+  transition:transform 280ms cubic-bezier(.2,.75,.2,1),opacity 260ms ease;}
+.stack.depth-drag .album.deck-card{transition:none!important;}
+.stack.deck-mode .album.deck-card{backface-visibility:hidden;}
+.sheet{padding-top:14px;transition:height .33s cubic-bezier(.2,.75,.22,1),transform .34s cubic-bezier(.2,.75,.22,1);}
+.overlay.expanded .sheet{height:calc(100% - env(safe-area-inset-top,0px) - 10px);border-radius:24px 24px 0 0;}
+.sheet-grab-area{touch-action:none;flex:0 0 30px;display:flex;align-items:flex-start;justify-content:center;cursor:grab;user-select:none;}
+.sheet-grab-area:active{cursor:grabbing;}
+.sheet-grip{width:43px;height:5px;border-radius:8px;background:linear-gradient(90deg,#998e7e,#eedbc6,#998e7e);box-shadow:0 1px 4px #0005;}
+.sheet-header{flex-shrink:0;}
+.queue-list{touch-action:pan-y;}
+.queue-drag-ghost{transition:none!important;}
+.queue-drag-ghost.settling{transition:transform 145ms cubic-bezier(.2,.8,.2,1),opacity 145ms!important;}
+.queue-item.drag-settling{opacity:0;}
+.timeline{isolation:isolate;}
+.timeline canvas{border-radius:inherit;}
+
+/* v0.6 — slow, tactile card depth without expensive GPU image filters */
+.stack{--aura-a:#ccb59a91;--aura-b:#a6a1ba91;isolation:isolate;}
+.stack::before{
+  inset:-12% -14% -12%;border-radius:38%;filter:none;
+  background:radial-gradient(ellipse 57% 49% at 44% 51%,var(--aura-a),transparent 100%),
+             radial-gradient(ellipse 54% 49% at 62% 54%,var(--aura-b),transparent 100%);
+  opacity:.53;transform:translate3d(0,0,0) scale(1.08);
+  will-change:auto;pointer-events:none;
+}
+@keyframes gatheringAuraBreath{
+  0%,100%{opacity:.46;transform:translate3d(0,0,0) scale(1.05)}
+  50%{opacity:.62;transform:translate3d(0,0,0) scale(1.12)}
+}
+html.is-playing:not(.lite-motion) .stack::before{animation:gatheringAuraBreath 1.5s ease-in-out infinite;will-change:opacity,transform;}
+html.lite-motion .stack::before{animation:none!important;opacity:.38;}
+html.lite-motion .bottom-nav,html.lite-motion .play{backdrop-filter:none;-webkit-backdrop-filter:none;}
+html.lite-motion .timeline canvas{filter:none;}
+html.lite-motion .album.back1,html.lite-motion .album.back2{
+  filter:none!important;mask-image:none!important;-webkit-mask-image:none!important;opacity:.69;
+}
+.album.deck-card{
+  transition:transform 570ms cubic-bezier(.16,.83,.16,1),opacity 535ms ease-out!important;
+  will-change:auto;contain:layout style;
+}
+.stack.depth-drag .album.deck-card{transition:none!important;will-change:transform,opacity;}
+.stack.deck-mode .album{box-shadow:0 10px 26px #0006;}
+.track-title{transition:opacity 240ms ease;}
+.stack.deck-mode ~ .track-title{opacity:0;}
+.deck-track-title{
+  position:absolute;top:55%;left:5%;right:5%;height:1.3em;
+  text-align:center;font-size:6.2cqw;line-height:1.15;font-weight:800;
+  letter-spacing:-.15cqw;text-shadow:0 1px 12px #0007;
+  z-index:5;opacity:0;pointer-events:none;
+  transition:opacity 260ms ease;
+}
+.stack.deck-mode ~ .deck-track-title{opacity:1;}
+.stack.depth-drag ~ .deck-track-title .deck-caption-line{transition:none!important;}
+.deck-caption-line{
+  display:block;position:absolute;inset:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;opacity:0;
+  transform:translate3d(0,7px,0);
+  transition:opacity 330ms ease-out,transform 330ms cubic-bezier(.2,.75,.2,1);
+}
+@media(max-height:700px) and (orientation:portrait){.deck-track-title{top:52%;font-size:5.6cqw;}}
+@media(orientation:landscape) and (max-height:560px){
+  .deck-track-title{top:16%;left:5%;right:58%;font-size:4.3cqw;white-space:normal;}
+}
+@media(prefers-reduced-motion:reduce){
+ html .stack::before{animation:none!important}
+ .album.deck-card{transition-duration:90ms!important}
+ .deck-caption-line{transition-duration:100ms!important}
+}
+/* v0.7: luminous colour-matched aura without live blur/FFT, and live sheet */
+.stack::before{
+  inset:-26% -25% -24%; border-radius:43%; filter:none;
+  background:radial-gradient(ellipse 47% 49% at 35% 47%,var(--aura-a,#e6ac91bb),transparent 100%),
+             radial-gradient(ellipse 48% 51% at 69% 60%,var(--aura-b,#b3a7d1bb),transparent 100%),
+             radial-gradient(ellipse 43% 40% at 50% 51%,#f0d6b55a,transparent 95%);
+  opacity:.78;transform:translate3d(0,0,0) scale(1.04);
+}
+html.is-playing:not(.lite-motion) .stack::before{animation:gatheringAuraBreath 2.2s ease-in-out infinite;}
+@keyframes gatheringAuraBreath{
+  0%,100%{opacity:.64;transform:translate3d(0,0,0) scale(1.02)}
+  50%{opacity:.85;transform:translate3d(0,0,0) scale(1.09)}
+}
+html.lite-motion .stack::before{opacity:.58;animation:none!important;}
+.stack-scene-old{position:absolute;z-index:8!important;pointer-events:none!important;isolation:isolate;}
+.stack-scene-old::before{animation:none!important;}
+.stack.deck-mode .album.deck-card{
+  /* Darken the browsing stack slightly: no longer the playing-now artwork. */
+  box-shadow:0 10px 26px #0008;
+}
+.stack.deck-mode .album.deck-card::after{content:"";position:absolute;inset:0;
+  background:#11111b31;border-radius:inherit;pointer-events:none;}
+.sheet.sheet-following{transition:none!important;will-change:height,transform;}
+.sheet-grab-area,.sheet-header,.queue-now{touch-action:none;}
+/* Visually land a dragged queue row immediately; native reorder is async. */
+.queue-item.drag-settling{opacity:1!important;}
+/* v0.8: colour-responsive ambient light, selected artwork and library now playing */
+.ambient-layer{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0;
+  background:radial-gradient(ellipse 80% 33% at 50% 26%,var(--ambient-one,#d4a27dcc),transparent 78%),
+             radial-gradient(ellipse 82% 42% at 34% 53%,var(--ambient-two,#8e758cbb),transparent 82%);
+  transition:opacity 850ms ease;contain:paint;}
+.ambient-layer.visible{opacity:.68;}
+html.lite-motion .ambient-layer.visible{opacity:.42;}
+/* This rim lives on the persistent stack element: its fade survives cover swaps. */
+.stack::after{content:"";position:absolute;inset:-2px;z-index:7;border-radius:16.5%;
+  border:1.5px solid #fff3d2db;
+  box-shadow:0 0 9px #fff1d69e,0 0 24px var(--aura-a,#bda18f99),
+             inset 0 0 5px #fff7df80,0 0 40px var(--aura-b,#bda18f77);
+  opacity:.94;pointer-events:none;transition:opacity 380ms ease;}
+.stack.deck-mode::after,.stack.depth-drag::after{opacity:0;}
+html.lite-motion .stack::after{box-shadow:0 0 7px var(--aura-a,#bda18f99),inset 0 0 3px #fff7df60;}
+.eyebrow{display:flex;align-items:center;gap:8px;}
+.brand-mark{width:22px;height:22px;object-fit:contain;opacity:.52;flex-shrink:0;}
+.library-head .brand-mark{width:25px;height:25px;opacity:.44;}
+.library-panel .library-row{padding:9px 8px;border-radius:14px;
+  transition:background 260ms ease,border-color 260ms ease,box-shadow 260ms ease;
+  border:1px solid transparent;border-bottom-color:#ffffff1c;}
+.library-panel .library-row.is-current{background:linear-gradient(110deg,#f3c99e28,#bc89741a 61%,#a2807220);
+  border-color:#e6bfa16d;box-shadow:inset 0 1px #fff4e422,0 0 18px #dba77c29;}
+.library-row.is-current .lib-track-info strong{color:#ffe8cf;}
+.lib-playing-marker{font-size:13px;color:#ffe0b1;text-shadow:0 0 10px #e9ac70;
+  opacity:0;transform:scale(.8);transition:opacity 240ms,transform 240ms;pointer-events:none;}
+.library-row.is-current .lib-playing-marker{opacity:1;transform:scale(1);}
+.library-panel .album-tile.is-current-album .album-tile-art{outline:1.5px solid #e2b68bbb;
+  outline-offset:2px;box-shadow:0 0 18px #e0a67e48;}
+.library-panel .album-tile.is-current-album>strong{color:#ffdfc3;}
+@media(prefers-reduced-motion:reduce){.ambient-layer{transition-duration:80ms!important;}}
+
+/* v0.9 - travelling halo, steady GPU-driven sheet and minimalist queue shuffle */
+/* The stock glow at stack level did not travel with the cover. The highlight is
+   now a child of each card and inherits the card's gesture transform. */
+.stack::after{content:none!important;display:none!important;}
+.album{overflow:visible!important;}
+.album>.cover-image{position:absolute;inset:0;border-radius:inherit;overflow:hidden;background:#42332f;isolation:isolate;}
+.album>.cover-image>.art,.album>.cover-image>img{position:absolute;inset:0;width:100%;height:100%;}
+.album>.cover-rim{position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+  border:1.5px solid #fff3d2db;
+  box-shadow:0 0 9px #fff1d69e,0 0 24px var(--aura-a,#bda18f99),
+             inset 0 0 5px #fff7df80,0 0 40px var(--aura-b,#bda18f77);
+  opacity:0;transition:opacity 380ms ease;transform:translateZ(0);}
+.stack:not(.deck-mode) .album.front>.cover-rim{opacity:.94;}
+.stack.deck-mode .album>.cover-rim,.album.recycle>.cover-rim,
+.stack-scene-old .album>.cover-rim{opacity:0!important;}
+.stack.gesture-active .album>.cover-rim{transition:none!important;}
+html.lite-motion .album>.cover-rim{box-shadow:0 0 8px var(--aura-a,#bda18f88),
+   inset 0 0 3px #fff7df60;}
+/* Keep both layers visible as a solid dark surface during the Android WebView
+   compositor transition. Only move the sheet; its layout stays constant. */
+.overlay{overflow:hidden;background:#0d0b0aee;backface-visibility:hidden;}
+.sheet,.overlay.expanded .sheet{height:calc(100% - 10px);max-height:100%;
+  transform:translate3d(0,105%,0);border-radius:24px 24px 0 0;
+  overflow:hidden;background:#302923;
+  transition:transform 360ms cubic-bezier(.2,.76,.2,1)!important;
+  backface-visibility:hidden;contain:layout paint;}
+.overlay.open:not(.expanded) .sheet{transform:translate3d(0,27%,0);}
+.overlay.open.expanded .sheet{transform:translate3d(0,0,0);}
+.sheet.sheet-following{transition:none!important;will-change:transform;}
+.queue-list{background:#302923;}
+.sheet-header h2{font-size:clamp(16px,5.2cqw,24px);}
+.queue-shuffle-button{flex-shrink:0;width:43px;height:43px;display:grid;place-items:center;
+  border-radius:15px;border:1px solid #ffffff48;color:#e9d8c0;
+  background:linear-gradient(142deg,#ffffff25,#ffffff08 65%);
+  box-shadow:inset 0 1px 0 #ffffff30;touch-action:manipulation;}
+.queue-shuffle-button svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;}
+.queue-shuffle-button:disabled{opacity:.32;}
+.queue-shuffle-button.shuffle-pulse svg{animation:shuffle-confirm 330ms ease-out;}
+@keyframes shuffle-confirm{0%{transform:rotate(-12deg);opacity:.7}100%{transform:rotate(0);opacity:1}}
+@media(prefers-reduced-motion:reduce){.queue-shuffle-button.shuffle-pulse svg{animation:none;}}
+
+/* v0.10 — restore v0.8 strength to the travelling rim, without clipping it. */
+.album.front{contain:layout style!important;overflow:visible!important;}
+.album.front>.cover-rim{border:1.5px solid #fff3d2db;
+  box-shadow:0 0 9px #fff1d6bc,0 0 24px var(--aura-a,#bda18f99),
+             inset 0 0 5px #fff7df80,0 0 40px var(--aura-b,#bda18f77);
+  opacity:.98;}
+.stack:not(.deck-mode) .album.front>.cover-rim{opacity:.98;}
+/* One colour palette, taken from the actual playing song, paints all three screens.
+   Gradients are static while browsing covers; no per-frame blur is needed. */
+.screen{--panel-light-a:#c08d6c50;--panel-light-b:#9876873b;}
+.sheet,.overlay.expanded .sheet{
+  background:radial-gradient(ellipse 88% 44% at 45% 3%,var(--panel-light-a),transparent 78%),
+             radial-gradient(ellipse 82% 55% at 94% 63%,var(--panel-light-b),transparent 82%),
+             linear-gradient(155deg,#302923,#27221f 65%,#211d1b);
+}
+.queue-list{background:transparent;}
+.library-panel{
+  background:radial-gradient(ellipse 98% 42% at 50% 9%,var(--panel-light-a),transparent 82%),
+             radial-gradient(ellipse 78% 43% at 94% 68%,var(--panel-light-b),transparent 86%),
+             linear-gradient(155deg,#27231f,#191716);
+}
+.library-head-actions{display:flex;align-items:center;gap:12px;}
+.library-import{display:grid;place-items:center;width:34px;height:34px;padding:0;
+  border:1px solid #e4cdb15e;border-radius:12px;background:#e7d3b618;color:#e8d4bb;
+  font-size:23px;line-height:1;}
+/* Shuffle is a real toggle: off is subdued, on has the same warm glass emphasis
+   used for the playing artwork. */
+.queue-shuffle-button{color:#998f83;border-color:#ffffff26;
+  background:linear-gradient(142deg,#ffffff0f,#ffffff05 65%);
+  box-shadow:inset 0 1px #ffffff13;opacity:.69;
+  transition:color 220ms ease,border-color 220ms ease,box-shadow 220ms ease,
+             background-color 220ms ease,opacity 220ms ease;}
+.queue-shuffle-button.is-active{color:#ffe8ba;border-color:#f8d3a5be;
+  background:linear-gradient(135deg,#d8aa724e,#fff0cf20 70%);
+  box-shadow:inset 0 1px #fff2d58c,0 0 15px #e9b77d64;
+  opacity:1;}
+.queue-shuffle-button:disabled{opacity:.28;}
+
+/* The Gathering v0.11: fewer repainting effects, unified translucent library. */
+/* Fixed background fills the whole app behind the glass bottom navigation;
+   content still has sufficient scroll padding to clear the navigation bar. */
+.library-panel{
+  top:0!important;bottom:0!important;left:0!important;right:0!important;
+  padding-bottom:calc(max(58px,12cqw) + max(1.2%,env(safe-area-inset-bottom)) + 28px)!important;
+}
+.library-tabs{background:transparent!important;}
+.lib-tab{
+  background:#ffffff11!important;
+  border:1px solid #ffffff32!important;
+  color:#d0c4b8!important;
+  box-shadow:inset 0 1px 0 #ffffff0c;
+}
+.lib-tab.active{
+  background:#ffffff23!important;
+  border-color:#f4dcbb80!important;
+  color:#f6e2c9!important;
+  box-shadow:inset 0 1px 0 #fff6e522,0 0 10px #d6b28d16;
+}
+/* The empty section of the glass timeline shows the background beneath it.
+   The canvas draws ONLY the played progress. */
+.timeline{background:transparent!important;}
+/* Keep the approved, bright travelling rim but suspend its expensive shadows
+   during swipes; restore it only after the card settles. */
+.stack.glow-muted .album>.cover-rim{
+  opacity:0!important;
+  transition:opacity 150ms ease-out!important;
+}
+.stack:not(.glow-muted) .album>.cover-rim{
+  transition:opacity 600ms cubic-bezier(.2,.8,.2,1)!important;
+}
+/* Avoid permanent full-card gradient scaling that forces compositing work even
+   while the user is not interacting. The ambient palette still tracks playback. */
+html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
+.stack::before{transform:none!important;}
+/* Shuffle should communicate its state through contrast, not button animation. */
+.queue-shuffle-button{transition:none!important;}
+.queue-shuffle-button.shuffle-pulse svg{animation:none!important;}
+/* A more forgiving gesture zone: captions, current track and header are handles,
+   but the actual queue remains scrollable and reorder handles are unchanged. */
+.sheet-header,.sheet-grab-area,.queue-now,.queue-caption{touch-action:none;}
+@media (max-width:520px){
+  .bottom-nav{backdrop-filter:blur(9px) saturate(1.1);-webkit-backdrop-filter:blur(9px) saturate(1.1);}
+}
+
+/* v0.12: use compositor-only opacity/transform through every cover gesture.
+   Card-wide blur, brightness filter and mask layers are costly on Android GPUs.
+   Reproduce the soft back-card shading with a static translucent overlay. */
+.album{filter:none!important;mask-image:none!important;-webkit-mask-image:none!important;
+  transition-property:transform,opacity!important;}
+.album.back1,.album.back2,.album.leaving-left,.album.leaving-right,.album.prev-card{
+  filter:none!important;mask-image:none!important;-webkit-mask-image:none!important;}
+.album>.cover-image::after{content:"";position:absolute;inset:0;border-radius:inherit;
+  background:linear-gradient(145deg,#0e1013bf,#17151d9d);pointer-events:none;
+  opacity:0;transition:opacity 380ms ease;}
+.album.back1>.cover-image::after{opacity:.26;}
+.album.back2>.cover-image::after{opacity:.43;}
+/* Soft vignette rather than an entire blurred image texture. */
+.album.back1>.cover-image,.album.back2>.cover-image{
+  box-shadow:inset 0 0 9px #15100f3a;}
+.album.deck-card>.cover-image::after{opacity:0;}
+.album>.deck-veil{position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:#101018;opacity:0;z-index:2;}
+.stack.deck-mode .album.deck-card::after{content:none!important;}
+.stack:not(.deck-mode) .album>.deck-veil{opacity:0!important;}
+.stack.deck-mode .album>.deck-veil{opacity:.16;}
+.stack.depth-drag .album>.deck-veil{transition:none;}
+/* Don't animate a second independent title switch at the end of a deck swipe.
+   JS drives the blend continuously from depth 1 to depth 0. */
+.stack.deck-mode ~ .track-title,
+.stack.deck-mode ~ .deck-track-title{transition:none!important;}
+.stack.is-sliding .album{will-change:transform,opacity;}
+/* Reduce per-frame paint regions around stack by never animating its global halo. */
+.stack::before{animation:none!important;will-change:auto!important;}
+
+/* v0.13: hierarchy first (song above artist) and bounded large-library UI */
+.track-menu-title strong,.track-menu-title small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.track-menu-title small{font-size:.82em;font-weight:400;margin-top:4px;color:#c9b7a4;}
+.track-title{overflow:visible!important;white-space:normal!important;line-height:1.08!important;}
+.song-title-viewport{display:block;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:clip;}
+.track-title #titleInner{min-width:100%;}
+.track-title.marquee #titleInner{min-width:0;}
+.song-artist{display:block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  margin-top:6px;font-size:.53em;font-weight:500;letter-spacing:0;color:#d7c9be;text-shadow:0 1px 8px #0007;}
+.deck-track-title{height:2.4em;}
+.deck-caption-line{height:2.4em;white-space:normal;overflow:hidden;text-overflow:clip;}
+.deck-song-title,.deck-song-artist{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.deck-song-artist{font-size:.53em;font-weight:500;letter-spacing:0;margin-top:5px;color:#d4c4b5;}
+.queue-label strong,.lib-track-info strong{font-weight:700;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.queue-label small,.lib-track-info small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#bfb5aa;}
+.library-group-tools{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:0 0 14px;}
+.library-group-tools[hidden]{display:none!important;}
+.library-group-tools span{font-size:clamp(10px,2.35cqw,12px);color:#aaa095;}
+.library-group-tools button{flex-shrink:0;border:1px solid #fff4;background:#fff1;border-radius:17px;color:#e2c9ad;padding:8px 11px;font-size:clamp(11px,2.4cqw,13px);}
+.library-config-overlay{position:absolute;inset:0;z-index:65;display:none;background:#120f0de8;align-items:flex-end;}
+.library-config-overlay.open{display:flex;}
+.library-config-sheet{display:flex;flex-direction:column;gap:11px;width:100%;height:94%;max-height:94%;border-radius:25px 25px 0 0;
+  padding:24px 6% max(14px,env(safe-area-inset-bottom));background:linear-gradient(150deg,#3a3029,#1a1917 55%,#211b18);
+  border-top:1px solid #e4ceba6b;box-shadow:0 -12px 42px #0009;min-height:0;}
+.library-config-sheet header{flex-shrink:0;}
+.library-config-sheet h2{font-size:clamp(22px,5.5cqw,28px);margin:0 0 7px;}
+.library-config-sheet p{font-size:clamp(12px,3cqw,14px);line-height:1.35;color:#bfb4a8;margin:0;}
+.library-config-tabs{display:flex;gap:8px;flex-shrink:0;}
+.config-tab{flex:1;border:1px solid #fff3;background:#ffffff10;border-radius:18px;padding:10px;color:#cfbbaa;font-size:clamp(13px,3cqw,16px);}
+.config-tab.active{background:#e3cbb52b;border-color:#e9ceb07e;color:#f3ddc7;}
+#configSearch{border:1px solid #fff3;background:#fff1;border-radius:18px;width:100%;padding:12px;color:#f7ece0;font-size:15px;flex-shrink:0;}
+.config-selection-actions{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;}
+.config-selection-actions button{border:1px solid #fff3;border-radius:15px;background:#ffffff0c;padding:8px 10px;font-size:12px;color:#d8c8b7;}
+.config-total{color:#afaa9d;font-size:12px;flex-shrink:0;}
+.config-groups{overflow-y:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:none;}
+.config-group-row{display:flex;align-items:center;gap:12px;padding:11px 3px;min-height:47px;border-bottom:1px solid #ffffff18;}
+.config-group-row input{accent-color:#dab994;width:18px;height:18px;flex-shrink:0;}
+.config-name{font-size:clamp(13px,3cqw,15px);flex:1;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+.config-group-row small{font-size:12px;color:#b1a699;flex-shrink:0;}
+.config-save{background:#e1c5a7;color:#30221b;border:0;padding:14px;border-radius:18px;font-size:16px;font-weight:700;flex-shrink:0;}
+
+/* v0.14: opaque, deterministic horizontal cover compositing. No two artwork
+   bitmaps may alpha-blend on top of the active one while sliding. */
+.album.back1,.album.back2,.album.back3,.album.back4{opacity:1!important;filter:none!important;mask-image:none!important;-webkit-mask-image:none!important;}
+.album.back3{z-index:2;transform:translate3d(0,-20%,0) scale(.85);pointer-events:none;}
+.album.back4{z-index:1;transform:translate3d(0,-24%,0) scale(.80);pointer-events:none;}
+.album.back2{z-index:3;transform:translate3d(0,-15%,0) scale(.90);}
+.album.back1{z-index:4;transform:translate3d(0,-8%,0) scale(.95);}
+.album.front{z-index:5;opacity:1!important;}
+.album.prev-card{z-index:6;opacity:0;transform:translate3d(-105%,0,0) rotate(-8deg) scale(.94);}
+.album.leaving-left{z-index:7;opacity:1!important;transform:translate3d(-114%,0,0) rotate(-8deg) scale(.94);pointer-events:none;}
+.album.back1>.cover-image::after{opacity:.26;}
+.album.back2>.cover-image::after{opacity:.40;}
+.album.back3>.cover-image::after{opacity:.54;}
+.album.back4>.cover-image::after{opacity:.65;}
+/* Recycling cards must remain invisible until their new artwork is assigned. */
+.album.recycle{opacity:0!important;}
+/* Back cards have their own dark overlay instead of being translucent. */
+.stack.is-sliding .album:not(.recycle){transition-property:transform!important;}
+.stack.is-sliding .album.front,.stack.is-sliding .album.back1,
+.stack.is-sliding .album.back2,.stack.is-sliding .album.back3,
+.stack.is-sliding .album.back4,.stack.is-sliding .album.leaving-left{opacity:1!important;}
+/* All five covers are already present at rest, and reused by depth browsing. */
+.stack.deck-mode .album.deck-card{opacity:1;}
+.stack.deck-mode .album.deck-card>.cover-image::after{opacity:0;}
+.stack.deck-mode .album.deck-card>.deck-veil{transition:opacity 240ms ease;}
+/* Multi-selection and reversible hidden tracks: no native Android file removal. */
+.track-selection-bar,.library-track-tools{position:relative;display:flex;align-items:center;gap:10px;
+  padding:10px 11px;margin:8px 0;border:1px solid #e2c9ae35;border-radius:17px;
+  background:linear-gradient(150deg,#aa937a18,#ffffff06);}
+.track-selection-bar[hidden],.library-track-tools[hidden],.track-batch-menu[hidden]{display:none!important;}
+.track-selection-bar span,.library-track-tools span{font-size:12px;color:#e0cbb8;flex:1;}
+.track-selection-bar button,.library-track-tools button,.restore-track{
+  border:1px solid #e2c9ae55;border-radius:13px;background:#ffffff0d;
+  padding:8px 12px;color:#f4dfc4;font-size:13px;}
+.track-selection-bar #trackSelectionMore{font-size:24px;line-height:1;padding:6px 14px;}
+.track-batch-menu{position:absolute;z-index:41;top:calc(100% + 5px);right:6px;
+  padding:7px;background:#28211e;border:1px solid #ffffff43;border-radius:15px;
+  box-shadow:0 16px 30px #0008;}
+.track-batch-menu button{white-space:nowrap;background:#8f624338;}
+.library-row.selected-for-hide{background:#c49d7142!important;border-radius:14px;
+  box-shadow:inset 0 0 0 1px #e9caa68c;}
+.lib-row-main{touch-action:pan-y;-webkit-touch-callout:none;user-select:none;}
+.config-cover{width:44px;height:44px;flex:0 0 44px;position:relative;overflow:hidden;
+  border-radius:11px;background:linear-gradient(145deg,#795d53,#322925);}
+.config-cover .art,.config-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.config-cover .art span{font-size:20px;}
+.config-group-row{min-height:61px;}
+
+/* v0.15: deterministic compositing and genuinely lightweight horizontal handoff.
+   Hidden previous is not permitted to appear above the visible stack until a
+   RIGHT swipe explicitly previews it. Likewise, parked cards NEVER animate
+   across old slot positions after receiving new album artwork. */
+.stack .album.prev-card{visibility:hidden!important;pointer-events:none!important;}
+.stack.preview-prev .album.prev-card{visibility:visible!important;}
+.stack .album.recycle{visibility:hidden!important;opacity:0!important;transition:none!important;}
+.stack.is-sliding .album:not(.recycle){
+  transition:transform 460ms cubic-bezier(.22,.78,.24,1)!important;
+  backface-visibility:hidden;
+  will-change:transform;
+}
+.stack.gesture-settling .album:not(.recycle){
+  transition:transform 380ms cubic-bezier(.22,.78,.24,1)!important;
+}
+.stack:not(.deck-mode) .album .cover-image{backface-visibility:hidden;}
+/* Full visual depth is assigned by classes, never a stale inline z-index from
+   vertical browsing. Avoid GPU layers for cards that are at rest. */
+.stack:not(.deck-mode):not(.is-sliding):not(.gesture-active) .album{will-change:auto!important;}
+/* Keep the selection controls at the top of the viewport while the library
+   itself scrolls, including when holding a track near the bottom of the list. */
+#trackSelectionBar:not([hidden]){
+  position:absolute!important;top:max(12px,env(safe-area-inset-top));left:6%;right:6%;
+  z-index:18;display:flex;gap:10px;margin:0;
+  background:linear-gradient(135deg,#584235f6,#241d1beF);
+  border:1px solid #f1d0ae80;box-shadow:0 10px 28px #0008;
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
+}
+#trackSelectionBar .selection-hide{margin-left:auto;min-width:78px;
+  border-color:#f5d4b09a;color:#ffe3c4;background:#e4aa7540;font-weight:700;}
+.library-track-tools{display:flex;justify-content:flex-end;padding:0 0 2px;
+  margin:4px 0 1px;background:none;border:0;min-height:34px;}
+.library-track-tools .hidden-eye{display:flex;align-items:center;justify-content:center;
+  width:34px;height:34px;min-width:34px;position:relative;padding:5px;
+  background:#ffffff08;border:1px solid #ffffff19;border-radius:12px;
+  color:#b4a79a;opacity:.64;}
+.hidden-eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round;}
+.library-track-tools .hidden-eye.is-open{opacity:1;color:#ffe2c1;border-color:#eabf8a70;}
+.hidden-eye-count{position:absolute;right:-4px;top:-4px;font-size:9px;min-width:12px;
+  text-align:center;color:#e9d7c3;opacity:.7;}
+
+/* v0.16: fast-swipe compositing, right-hand queue arrival, history handoff */
+.stack .album.back4.right-enter{
+  transform:translate3d(27%,-24%,0) scale(.78)!important;
+  opacity:0!important;
+}
+.stack .album.back4:not(.recycle){transition:transform 420ms cubic-bezier(.16,.78,.22,1),opacity 400ms ease!important;}
+/* The old decoded front is the only retained outgoing texture. */
+.stack .album.history-outgoing{
+  z-index:12!important;visibility:visible!important;pointer-events:none!important;
+  transform:translate3d(0,0,0) scale(1);
+  opacity:1!important;transition:none!important;background:transparent!important;box-shadow:none!important;
+  animation:tg-history-out .61s cubic-bezier(.18,.75,.22,1) both!important;
+}
+@keyframes tg-history-out{
+  0%{transform:translate3d(0,0,0) scale(1)}
+  100%{transform:translate3d(13%,3%,0) scale(.94)}
+}
+/* Existing .front/.back classes intentionally force opacity:1 for normal
+   horizontal gestures. Fade only the IMAGE child here, not the card node. */
+.stack.history-return .album.history-outgoing > .cover-image,
+.stack.history-return .album.history-outgoing > .cover-rim{
+  animation:tg-history-picture-out .61s ease both!important;
+}
+@keyframes tg-history-picture-out{0%{opacity:1}100%{opacity:0}}
+.stack.history-return .album:not(.history-outgoing) > .cover-image{
+  animation:tg-history-picture-in .55s ease both!important;
+  animation-delay:var(--reveal-delay,0ms)!important;
+}
+@keyframes tg-history-picture-in{0%{opacity:0}100%{opacity:1}}
+.stack.history-return .album.front,
+.stack.history-return .album.back1,
+.stack.history-return .album.back2,
+.stack.history-return .album.back3,
+.stack.history-return .album.back4{--reveal-delay:0ms;
+  animation:tg-history-reveal .55s cubic-bezier(.2,.82,.22,1) both!important;
+  transition:none!important;
+}
+.stack.history-return .album.back4{--reveal-delay:0ms;--from:translate3d(32%,-17%,0) scale(.72);--to:translate3d(0,-24%,0) scale(.80);animation-delay:0ms!important}
+.stack.history-return .album.back3{--reveal-delay:45ms;--from:translate3d(30%,-12%,0) scale(.77);--to:translate3d(0,-20%,0) scale(.85);animation-delay:45ms!important}
+.stack.history-return .album.back2{--reveal-delay:90ms;--from:translate3d(28%,-7%,0) scale(.82);--to:translate3d(0,-15%,0) scale(.90);animation-delay:90ms!important}
+.stack.history-return .album.back1{--reveal-delay:135ms;--from:translate3d(25%,0,0) scale(.87);--to:translate3d(0,-8%,0) scale(.95);animation-delay:135ms!important}
+.stack.history-return .album.front{--reveal-delay:170ms;--from:translate3d(22%,7%,0) scale(.92);--to:translate3d(0,0,0) scale(1);animation-delay:170ms!important}
+@keyframes tg-history-reveal{
+  0%{opacity:0;transform:var(--from)}
+  100%{opacity:1;transform:var(--to)}
+}
+.stack.history-return ~ #title{animation:tg-history-caption .6s ease both;}
+@keyframes tg-history-caption{0%{opacity:.08;transform:translateY(8px)}100%{opacity:1;transform:translateY(0)}}
+/* The placeholder remains in the app's copper palette, never gray. */
+.library-search-wrap #librarySearch::placeholder{color:#c6a58d;opacity:.63;}
+/* An inert element used by IntersectionObserver for scroll-driven pagination. */
+.library-load-sentinel{height:2px;pointer-events:none;opacity:0;}
+</style></head><body><main class="screen" id="screen">
+<div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
+<div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
+<header class="header"><div class="eyebrow"><img class="brand-mark" src="brand_monochrome.png" alt=""/>СЕЙЧАС ИГРАЕТ</div><div class="topline"><button class="switcher" id="device">Очередь&nbsp; · &nbsp;Устройство</button><button class="queue-button" id="queueOpen" aria-label="Открыть очередь"><i></i><i></i><i></i></button></div></header>
+<div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"></div>
+<div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
+<div class="deck-track-title" id="deckTitle" aria-live="off" aria-hidden="true"></div>
+<div class="timeline" id="timeline" aria-label="Перемотка"><canvas id="wave"></canvas></div>
+<button class="play" id="play" aria-label="Воспроизведение или пауза"></button>
+<div class="times"><span id="elapsed">1:42</span><span id="duration">4:18</span></div>
+
+<div class="overlay" id="overlay" aria-hidden="true"><div class="sheet" id="queueSheet" role="dialog" aria-label="Очередь воспроизведения"><div class="sheet-grab-area" id="queueGrab" aria-label="Свайп вверх — развернуть, вниз — свернуть"><span class="sheet-grip"></span></div><div class="sheet-header"><h2>Очередь воспроизведения</h2><button class="queue-shuffle-button" id="shuffleQueue" title="Включить перемешивание" aria-label="Включить перемешивание" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2c6.5 0 7.5 14 14 14h2m0 0-3-3m3 3-3 3M3 19h2c2.8 0 4.6-2.5 6.2-5.3M14 9.1C15.7 6.8 17.7 5 21 5m0 0-3-3m3 3-3 3"/></svg></button></div><div class="queue-caption">СЕЙЧАС ИГРАЕТ</div><div class="queue-now" id="queueNow"></div><div class="queue-caption">ДАЛЬШЕ В ОЧЕРЕДИ</div><div class="queue-list" id="queueList"></div><div class="foot"><span id="queueCount">Треков: 0</span></div></div></div>
+<div class="library-panel" id="libraryPanel">
+  <div class="library-head"><h2 id="panelHeading">Библиотека</h2><div class="library-head-actions"><img class="brand-mark" src="brand_monochrome.png" alt=""/></div></div>
+  <div id="libraryBrowse">
+    <div class="library-search-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input class="search-input" id="librarySearch" placeholder="Найти трек, альбом или исполнителя" autocomplete="off" aria-label="Поиск музыки"/><button id="clearSearch" aria-label="Очистить поиск" hidden>×</button></div>
+    <div class="library-tabs" id="libraryTabs"><button class="lib-tab active" data-mode="albums">Альбомы</button><button class="lib-tab" data-mode="artists">Исполнители</button><button class="lib-tab" data-mode="tracks">Треки</button></div>
+    <div class="track-selection-bar" id="trackSelectionBar" hidden>
+      <button type="button" id="trackSelectionCancel" aria-label="Отменить выбор">×</button>
+      <span id="trackSelectionCount">Выбрано: 0</span>
+      <button type="button" id="trackSelectionHide" class="selection-hide" aria-label="Скрыть выбранные треки">Скрыть</button>
+    </div>
+    <div class="library-track-tools" id="libraryTrackTools" hidden>
+      <button type="button" id="libraryHiddenToggle" class="hidden-eye" aria-label="Скрытые треки" title="Скрытые треки">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.7 12s3.45-6.1 9.3-6.1S21.3 12 21.3 12 17.85 18.1 12 18.1 2.7 12 2.7 12Z"/><circle cx="12" cy="12" r="2.65"/></svg>
+        <span id="hiddenTrackCount" class="hidden-eye-count"></span>
+      </button>
+    </div>
+    <div class="library-group-tools" id="libraryGroupTools"><span id="libraryGroupStats">Сортировка по количеству треков</span><button id="libraryManage" type="button">Выбрать группы <span aria-hidden="true">⚙</span></button></div>
+    <div id="nativeLibraryList"><p class="muted">Загружаю музыку с телефона…</p></div>
+  </div>
+  <div class="album-detail" id="albumDetail" hidden><button class="album-back" id="albumBack">‹ Все альбомы</button><div id="albumDetailBody"></div></div>
+</div>
+<div class="library-config-overlay" id="libraryConfig" aria-hidden="true"><section class="library-config-sheet" role="dialog" aria-modal="true" aria-label="Настройка библиотеки">
+  <header><h2>Твоя коллекция</h2><p>Показывай только нужные альбомы и исполнителей. Все песни остаются в «Треках» и поиске.</p></header>
+  <div class="library-config-tabs"><button class="config-tab active" data-config-mode="albums">Альбомы</button><button class="config-tab" data-config-mode="artists">Исполнители</button></div>
+  <input id="configSearch" type="search" placeholder="Найти альбом или исполнителя" aria-label="Поиск групп" autocomplete="off"/>
+  <div class="config-selection-actions"><button id="configMulti">Только 2+ трека</button><button id="configAll">Все</button><button id="configNone">Снять выбор</button></div>
+  <div class="config-total" id="configCount">Выбрано 0</div>
+  <div class="config-groups" id="configGroups"></div>
+  <button id="configSave" class="config-save">Сохранить выбор</button>
+</section></div>
+<div class="track-menu-overlay" id="trackMenu" aria-hidden="true"><div class="track-menu-sheet" role="dialog" aria-label="Действия с треком"><div id="menuTrackHeading" class="track-menu-title"></div><button id="menuPlayNext" class="track-menu-action">Играть следующим</button><button id="menuPlayNow" class="track-menu-action">Воспроизвести сейчас</button><button id="menuClose" class="track-menu-dismiss">Отмена</button></div></div>
+<nav class="bottom-nav" id="bottomNav">
+<button class="nav-item active" data-tab="Плеер"><svg viewBox="0 0 24 24"><path d="M9 5L20 12L9 19Z" fill="currentColor" stroke="none"/></svg><span>Плеер</span></button>
+<button class="nav-item" data-tab="Библиотека"><svg viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 6v14M19 3v17"/></svg><span>Библиотека</span></button>
+<button class="nav-item" data-tab="Настройки"><svg viewBox="0 0 24 24"><path d="M10.6 2.8h2.8l.5 2.1c.5.2 1 .5 1.5.9l2-.8 2 2-.8 2c.3.5.6 1 .8 1.5l2.1.5v2.8l-2.1.5c-.2.5-.5 1-.8 1.5l.8 2-2 2-2-.8c-.5.3-1 .6-1.5.8l-.5 2.1h-2.8l-.5-2.1c-.5-.2-1-.5-1.5-.8l-2 .8-2-2 .8-2c-.3-.5-.6-1-.8-1.5l-2.1-.5v-2.8l2.1-.5c.2-.5.5-1 .8-1.5l-.8-2 2-2 2 .8c.5-.4 1-.7 1.5-.9z"/><circle cx="12" cy="12" r="3"/></svg><span>Настройки</span></button>
+</nav>
+<div class="toast" id="toast"></div><input id="files" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" multiple hidden><audio id="audio"></audio></main>
+<script src="app.js"></script></body></html>
