@@ -2,6 +2,9 @@ package com.thegathering.player
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.media.audiofx.AudioEffect
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -45,6 +48,31 @@ class MainActivity : ComponentActivity() {
     private var destroyed = false
     private val pendingActions = ArrayDeque<(MediaController) -> Unit>()
     private var libraryScanRunning = false
+    private var reactiveRequested = false
+    private val meterPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if(granted && reactiveRequested) {
+            PlaybackService.enableLevelMeter(true)
+            evaluate("window.nativeReactiveStatus(true, '')")
+            if(foreground){ main.removeCallbacks(levelProgress); main.post(levelProgress) }
+        } else {
+            reactiveRequested = false
+            PlaybackService.enableLevelMeter(false)
+            evaluate("window.nativeReactiveStatus(false, 'Доступ к аудиосигналу не предоставлен')")
+        }
+    }
+    private val levelProgress = object : Runnable {
+        override fun run() {
+            if(!destroyed && foreground && reactiveRequested) {
+                val value = PlaybackService.readLevel()
+                if(value>=0f && value.isFinite())
+                    evaluate("window.nativeAudioLevel(${value.toString()})")
+                main.postDelayed(this, 160L) // 6 Hz, no FFT or live blur
+            }
+        }
+    }
+
     private val coverPaletteCache = LinkedHashMap<String, Pair<String, String>>()
 
     private val permissionLauncher = registerForActivityResult(
@@ -264,6 +292,57 @@ class MainActivity : ComponentActivity() {
             (getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice ?: false
 
         @JavascriptInterface fun scanLibrary() { scanAndSend() }
+        @JavascriptInterface fun setReactiveGlow(enabled: Boolean) {
+            main.post {
+                reactiveRequested = enabled
+                if(!enabled) {
+                    PlaybackService.enableLevelMeter(false)
+                    main.removeCallbacks(levelProgress)
+                    evaluate("window.nativeReactiveStatus(false, '')")
+                    return@post
+                }
+                if (ContextCompat.checkSelfPermission(this@MainActivity,
+                        Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    PlaybackService.enableLevelMeter(true)
+                    evaluate("window.nativeReactiveStatus(true, '')")
+                    if(foreground) { main.removeCallbacks(levelProgress); main.post(levelProgress) }
+                } else {
+                    // Ask only as a result of a deliberate settings interaction.
+                    meterPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+        /** Restore an already-authorized visualizer without showing a permission
+         * dialog at app launch. Permission requests happen only on user taps. */
+        @JavascriptInterface fun resumeReactiveGlow() {
+            main.post {
+                if(ContextCompat.checkSelfPermission(this@MainActivity,
+                        Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {
+                    reactiveRequested=true
+                    PlaybackService.enableLevelMeter(true)
+                    evaluate("window.nativeReactiveStatus(true, '')")
+                    if(foreground){main.removeCallbacks(levelProgress); main.post(levelProgress)}
+                } else evaluate("window.nativeReactiveStatus(false, '')")
+            }
+        }
+        @JavascriptInterface fun openSystemEqualizer() {
+            main.post {
+                try {
+                    val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                        val sessionId=PlaybackService.currentSessionId()
+                        if(sessionId>0) putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+                    }
+                    startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    evaluate("window.nativePlaybackError('На этом устройстве нет доступной панели системного эквалайзера')")
+                } catch (_: SecurityException) {
+                    evaluate("window.nativePlaybackError('Доступ к системному эквалайзеру ограничен')")
+                }
+            }
+        }
+
 
         @JavascriptInterface fun playQueue(playlistJson: String, selectedId: String) {
             withPlayer { player ->
@@ -510,11 +589,19 @@ class MainActivity : ComponentActivity() {
         foreground = true
         main.removeCallbacks(progress)
         main.post(progress)
+        if(reactiveRequested) {
+            PlaybackService.enableLevelMeter(true)
+            main.removeCallbacks(levelProgress)
+            main.post(levelProgress)
+        }
     }
 
     override fun onPause() {
         foreground = false
         main.removeCallbacks(progress)
+        main.removeCallbacks(levelProgress)
+        // Stop capture while app UI is not visible. Playback continues normally.
+        PlaybackService.enableLevelMeter(false)
         super.onPause()
     }
 
@@ -523,6 +610,7 @@ class MainActivity : ComponentActivity() {
         foreground = false
         main.removeCallbacksAndMessages(null)
         io.shutdownNow()
+        PlaybackService.enableLevelMeter(false)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         if (::webView.isInitialized) {
             (webView.parent as? ViewGroup)?.removeView(webView)

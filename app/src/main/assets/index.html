@@ -621,6 +621,102 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
 .library-search-wrap #librarySearch::placeholder{color:#c6a58d;opacity:.63;}
 /* An inert element used by IntersectionObserver for scroll-driven pagination. */
 .library-load-sentinel{height:2px;pointer-events:none;opacity:0;}
+
+/* v0.18: static glass timeline default, classic preserved by class switch */
+.timeline-static-fill,.timeline-glass-shine{display:none;pointer-events:none;position:absolute;inset:0;border-radius:inherit;}
+html.modern-timeline .timeline{
+  background:linear-gradient(145deg,#fff8eb20,#c4b8ac0d 55%,#11131520)!important;
+  border:1px solid #fff3da86;overflow:hidden;
+  box-shadow:inset 0 1px 2px #ffffff65,0 0 20px #edc49f2c,0 0 45px var(--aura-a,#c6a58d55),0 8px 18px #0005;
+  -webkit-backdrop-filter:blur(8px) saturate(1.13);
+  backdrop-filter:blur(8px) saturate(1.13);
+}
+html.modern-timeline .timeline canvas{display:none!important;}
+html.modern-timeline .timeline-static-fill{display:block;inset:0 auto 0 0;width:100%;
+  transform-origin:left center;transform:scaleX(0);border-radius:0;
+  background:linear-gradient(90deg,#ffdfb8ad,#ead4b5c7 70%,#ffe8c9cd);
+  box-shadow:0 0 17px #eecfa493;will-change:transform;
+}
+html.modern-timeline .timeline-glass-shine{display:block;
+  background:linear-gradient(174deg,#fff6e63f 0%,#ffffff07 38%,transparent 60%,#1513102b 100%);
+  box-shadow:inset 0 1px 1px #fff8;}
+html.modern-timeline .timeline::after{display:none;}
+html.modern-timeline .play{
+  top:77%;left:50%;height:7.6%;transform:translateX(-50%);
+  width:auto;aspect-ratio:1;
+  background:linear-gradient(135deg,#fff9e249,#9d938031 55%,#514a4140);
+  border:1px solid #ffebd4a0;
+  border-radius:50%;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  box-shadow:inset 0 1px #ffffff80,0 5px 16px #0004,0 0 21px #dcbba845;
+}
+html.modern-timeline .play svg{width:46%;height:46%;}
+/* Responsive compact screens: keep the play button clear of glass navigation */
+@media (max-height:700px) and (orientation:portrait){html.modern-timeline .play{top:75%;height:7.1%;}}
+@media (orientation:landscape) and (max-height:560px){html.modern-timeline .play{top:76%;left:18%;height:11%;}}
+/* Main aura: animate just a GPU-scale/opacity layer; NEVER paint new gradients per frame. */
+.ambient-layer{transform-origin:50% 51%;will-change:auto;}
+html.reactive-glow-on .ambient-layer.visible{
+ transform:translateZ(0) scale(var(--reactive-scale,1));
+ opacity:var(--reactive-opacity,1)!important;
+ transition:transform 150ms ease-out,opacity 150ms ease-out!important;
+ will-change:transform,opacity;
+}
+/* The settings page uses the same lighting palette, and cannot block bottom nav. */
+.settings-panel{position:absolute;inset:0;z-index:15;overflow-y:auto;
+ padding:9% 6% calc(max(58px,12cqw) + env(safe-area-inset-bottom) + 32px);
+ background:radial-gradient(ellipse 96% 44% at 45% 5%,var(--panel-light-a),transparent 80%),
+ linear-gradient(160deg,#2c261f,#191716 73%);
+}
+.settings-panel[hidden]{display:none!important;}
+.settings-heading{display:flex;align-items:center;gap:12px;margin:0 0 27px;}
+.settings-heading img{width:32px;height:32px;object-fit:contain;opacity:.72;}
+.settings-heading h2{margin:0;font-size:7cqw;}
+.settings-group{border-radius:25px;padding:4px 14px;
+ background:linear-gradient(142deg,#ffffff1e,#d9ba9711 62%,#ffffff0d);
+ border:1px solid #ffe6c62c;box-shadow:inset 0 1px #ffffff24;}
+.setting-row,.settings-equalizer{display:flex;align-items:center;justify-content:space-between;gap:17px;
+ padding:19px 2px;border:0;border-bottom:1px solid #ffffff1b;background:transparent;color:inherit;width:100%;text-align:left;}
+.setting-row>div,.settings-equalizer>span:first-child{min-width:0;flex:1;}
+.setting-row strong,.settings-equalizer strong{display:block;font-size:clamp(14px,3.8cqw,18px);font-weight:650;}
+.setting-row small,.settings-equalizer small{display:block;color:#b9a998;font-size:clamp(11px,3cqw,14px);line-height:1.45;margin-top:6px;}
+.setting-switch{width:53px;height:31px;flex-shrink:0;border:1px solid #e8ceb546;border-radius:32px;
+ background:#5a51475c;padding:3px;display:flex;align-items:center;justify-content:flex-start;touch-action:manipulation;}
+.setting-switch span{display:block;width:23px;height:23px;border-radius:50%;background:#c9bfb1;
+ box-shadow:0 2px 6px #0007;transition:transform 230ms cubic-bezier(.15,.83,.3,1),background 230ms;}
+.setting-switch[aria-checked="true"]{background:#d6a46aab;border-color:#ffe0b9a6;}
+.setting-switch[aria-checked="true"] span{transform:translateX(21px);background:#fff1d8;}
+.settings-equalizer{cursor:pointer;border-bottom:none;}
+.settings-chevron{font-size:30px;color:#e3c9ab;}
+.settings-note{font-size:clamp(11px,2.9cqw,13px);line-height:1.55;color:#b0a090;margin:25px 6px;}
+@media(prefers-reduced-motion:reduce){.setting-switch span,.ambient-layer.visible{transition:none!important;}}
+/* v0.18: staged, bounded history reassembly only behind the current hero */
+.stack.history-switching .album.history-new-back>.cover-image{
+  animation:none!important;opacity:0;
+  transform:translate3d(12%,-7%,0) scale(.96);
+}
+.stack.history-switching.history-stagger-active .album.history-new-back>.cover-image{
+  animation:tg-history-stack-in 340ms cubic-bezier(.16,.84,.24,1) both!important;
+  animation-delay:calc(40ms + var(--history-depth,0) * 90ms)!important;
+}
+.stack.history-switching.history-stagger-active .album.history-old-back>.cover-image{
+  animation:tg-history-stack-out 210ms ease-out 160ms both!important;
+}
+@keyframes tg-history-stack-in{from{opacity:0;transform:translate3d(12%,-7%,0) scale(.96)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+@keyframes tg-history-stack-out{from{opacity:1}to{opacity:0}}
+.stack.is-sliding:not(.history-switching) .album:not(.recycle){
+  transition:transform var(--swipe-duration,385ms) cubic-bezier(.16,.81,.21,1)!important;
+}
+@media (prefers-reduced-motion:reduce){.stack.history-switching .album.history-new-back>.cover-image{animation:none!important;opacity:1;transform:none;}}
+/* Do not allocate a glowing moving shadow during any horizontal gesture. */
+.stack.glow-muted .album>.cover-rim,.stack.gesture-active .album>.cover-rim{
+ box-shadow:none!important;
+}
+/* A constant, cheap dark shadow avoids a visible pop when staged cards settle. */
+.stack.history-switching .album.history-new-back{box-shadow:0 12px 30px #0005!important;}
+/* Low-memory devices keep the same opt-in feature but with gentler motion. */
+html.lite-motion.reactive-glow-on .ambient-layer.visible{
+ transition:transform 320ms ease-out,opacity 320ms ease-out!important;
+}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
@@ -628,7 +724,7 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
 <div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"></div>
 <div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
 <div class="deck-track-title" id="deckTitle" aria-live="off" aria-hidden="true"></div>
-<div class="timeline" id="timeline" aria-label="Перемотка"><canvas id="wave"></canvas></div>
+<div class="timeline" id="timeline" aria-label="Перемотка"><canvas id="wave"></canvas><div class="timeline-static-fill" id="timelineStaticFill" aria-hidden="true"></div><span class="timeline-glass-shine" aria-hidden="true"></span></div>
 <button class="play" id="play" aria-label="Воспроизведение или пауза"></button>
 <div class="times"><span id="elapsed">1:42</span><span id="duration">4:18</span></div>
 
@@ -664,6 +760,16 @@ html.is-playing:not(.lite-motion) .stack::before{animation:none!important;}
   <button id="configSave" class="config-save">Сохранить выбор</button>
 </section></div>
 <div class="track-menu-overlay" id="trackMenu" aria-hidden="true"><div class="track-menu-sheet" role="dialog" aria-label="Действия с треком"><div id="menuTrackHeading" class="track-menu-title"></div><button id="menuPlayNext" class="track-menu-action">Играть следующим</button><button id="menuPlayNow" class="track-menu-action">Воспроизвести сейчас</button><button id="menuClose" class="track-menu-dismiss">Отмена</button></div></div>
+
+<section class="settings-panel" id="settingsPanel" aria-label="Настройки" hidden>
+ <header class="settings-heading"><img src="brand_monochrome.png" alt=""/><h2>Настройки</h2></header>
+ <div class="settings-group">
+  <div class="setting-row"><div><strong>Классический таймлайн</strong><small>Анимированная волна и кнопка внутри шкалы</small></div><button id="classicTimelineToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Классический таймлайн"><span></span></button></div>
+  <div class="setting-row"><div><strong>Подсветка в ритм музыки</strong><small>Реагирует на уровень звучания. Нужен доступ к аудиосигналу; при отключении не расходует ресурсы.</small></div><button id="reactiveGlowToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Подсветка в ритм музыки"><span></span></button></div>
+  <button id="systemEqualizer" type="button" class="settings-equalizer"><span><strong>Эквалайзер</strong><small>Открыть системные звуковые эффекты, если доступны</small></span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ </div>
+ <p class="settings-note">Настройки сохраняются на этом устройстве. Звук и очередь продолжают работать при открытых настройках.</p>
+</section>
 <nav class="bottom-nav" id="bottomNav">
 <button class="nav-item active" data-tab="Плеер"><svg viewBox="0 0 24 24"><path d="M9 5L20 12L9 19Z" fill="currentColor" stroke="none"/></svg><span>Плеер</span></button>
 <button class="nav-item" data-tab="Библиотека"><svg viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 6v14M19 3v17"/></svg><span>Библиотека</span></button>

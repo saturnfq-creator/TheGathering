@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const code = fs.readFileSync(__dirname+'/../app/src/main/assets/app.js','utf8');
 const fake = () => ({
   style:{setProperty(){},removeProperty(){},getPropertyValue(){return ""}}, dataset:{}, children:[], classList:{add(){},remove(){},toggle(){},contains(){return false}},
-  textContent:'',innerHTML:'',value:'',clientHeight:300,clientWidth:300,attributes:{},
+  textContent:'',innerHTML:'',value:'',hidden:true,clientHeight:300,clientWidth:300,attributes:{},
   setAttribute(){},removeAttribute(){},addEventListener(){},setPointerCapture(){},pause(){},load(){},
   replaceChildren(...els){this.children=els},appendChild(el){this.children.push(el)},append(){},remove(){},
   querySelector(){return null},querySelectorAll(){return []},

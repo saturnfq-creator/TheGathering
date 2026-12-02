@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.17: history-first swipe preview and compositor-only transitions
+// The Gathering 0.18: gesture navigation, configurable timeline and audio-aware ambient lighting
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -15,6 +15,65 @@ const lowPowerDevice = (Number(navigator.deviceMemory) > 0 && Number(navigator.d
   !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
   !!(native && typeof native.isLowRamDevice==='function' && native.isLowRamDevice());
 if(lowPowerDevice) document.documentElement.classList.add('lite-motion');
+// v0.18: saved per-device visual preferences. No audio capture until opted in.
+const CLASSIC_TIMELINE_KEY='tg.timeline.classic.v1';
+const REACTIVE_GLOW_KEY='tg.ambient.reactive.v1';
+let classicTimeline=false;let reactiveGlow=false;
+try{classicTimeline=localStorage.getItem(CLASSIC_TIMELINE_KEY)==='true';
+ reactiveGlow=localStorage.getItem(REACTIVE_GLOW_KEY)==='true';}catch(_){}
+let reactiveAvailable=false;
+let lastAudioLevelAt=0;
+let lastAudioLevel=0;
+function applyTimelinePreference(){
+  document.documentElement.classList.toggle('modern-timeline',!classicTimeline);
+  $('#classicTimelineToggle')?.setAttribute('aria-checked',String(classicTimeline));
+  const wave=$('#wave');
+  if(wave)wave.setAttribute('aria-hidden',String(!classicTimeline));
+  updateTimes();
+}
+function setReactiveVisual(enabled){
+  const active=!!enabled && reactiveAvailable && playing;
+  document.documentElement.classList.toggle('reactive-glow-on',active);
+  if(!active){
+    $('#screen')?.style.removeProperty('--reactive-scale');
+    $('#screen')?.style.removeProperty('--reactive-opacity');
+  }
+}
+function setReactiveGlow(enabled,fromNative=false){
+  reactiveGlow=!!enabled;
+  try{localStorage.setItem(REACTIVE_GLOW_KEY,String(reactiveGlow));}catch(_){}
+  $('#reactiveGlowToggle')?.setAttribute('aria-checked',String(reactiveGlow));
+  if(!reactiveGlow){reactiveAvailable=false;setReactiveVisual(false);}
+  if(!fromNative){
+    if(reactiveGlow && !native?.setReactiveGlow){
+      toast('Реакция на музыку доступна в Android-приложении');
+      reactiveGlow=false;
+      try{localStorage.setItem(REACTIVE_GLOW_KEY,'false');}catch(_){}
+      $('#reactiveGlowToggle')?.setAttribute('aria-checked','false');
+    }else if(native?.setReactiveGlow)native.setReactiveGlow(reactiveGlow);
+  }
+}
+window.nativeReactiveStatus=(available,message)=>{
+  reactiveAvailable=!!available;
+  if(!available && reactiveGlow){
+    setReactiveGlow(false,true);
+    if(message)toast(String(message));
+  }
+  setReactiveVisual(reactiveGlow);
+};
+window.nativeAudioLevel=(level)=>{
+  if(!reactiveGlow || !reactiveAvailable || !playing ||
+    $('#libraryPanel')?.classList.contains('open') || !$('#settingsPanel')?.hidden ||
+    document.hidden)return;
+  const value=Math.max(0,Math.min(1,Number(level)||0));
+  // Smooth sudden peaks without expensive blur, canvas, or repaint of artwork.
+  lastAudioLevel=lastAudioLevel*.65+value*.35;
+  lastAudioLevelAt=performance.now();
+  const screen=$('#screen');
+  screen.style.setProperty('--reactive-scale',(1+lastAudioLevel*(lowPowerDevice?.045:.09)).toFixed(3));
+  screen.style.setProperty('--reactive-opacity',(.80+lastAudioLevel*.20).toFixed(3));
+};
+
 
 let tracks = [
   {id:'demo:1',title:'Alien Blues',artist:'Vundabar',album:'Gawk',cover:coverData,duration:258,colors:['#8c8068','#c4a990']},
@@ -155,6 +214,7 @@ function updatePlay() {
     : '<svg viewBox="0 0 24 24"><path d="M7 4 Q7 3 9 4 L20 11 Q22 12 20 13 L9 20 Q7 21 7 19Z"/></svg>';
   $('#play').setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
   document.documentElement.classList.toggle('is-playing', !!playing);
+  setReactiveVisual(reactiveGlow);
 }
 function activeDuration() {
   const t = track();
@@ -184,6 +244,10 @@ function updateTimes(now = performance.now()) {
   $('#duration').textContent = fmt(duration);
   $('#timeline').setAttribute('aria-valuenow',String(Math.floor(seconds)));
   $('#timeline').setAttribute('aria-valuemax',String(Math.floor(duration)));
+  if(!classicTimeline){
+    const progress=duration>0?Math.max(0,Math.min(1,seconds/duration)):0;
+    $('#timelineStaticFill').style.transform='scaleX('+progress.toFixed(5)+')';
+  }
 }
 function updatePlayerChrome(deferOverflow=false) {
   const t = track();if (!t) return;
@@ -370,6 +434,7 @@ function animateDeckTo(target){
 // album scenes. An actual Back history jump is handled by transitionHistoryBack.
 function crossfadeAlbumScene(){}
 let historyHandoffTimer=0;
+let historyStaggerTimer=0;
 function transitionHistoryBack(){
   const stack=$('#stack');
   const old=stackCards;
@@ -379,6 +444,8 @@ function transitionHistoryBack(){
   }
   if(stackTimer){clearTimeout(stackTimer);stackTimer=null;}
   if(historyHandoffTimer){clearTimeout(historyHandoffTimer);historyHandoffTimer=0;}
+  if(historyStaggerTimer){clearTimeout(historyStaggerTimer);historyStaggerTimer=0;}
+  stack.classList.remove('history-stagger-active');
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
   stackAnimating=true;
   muteCoverGlow();
@@ -392,6 +459,7 @@ function transitionHistoryBack(){
     const id=order[(p+k)%n];
     const card=makeStackCard(id,'back'+k);
     card.classList.add('history-new-back');
+    card.style.setProperty('--history-depth',String(k-1));
     backs[k]=card;
     stack.appendChild(card);
   }
@@ -408,6 +476,12 @@ function transitionHistoryBack(){
   stackCards={front:old.prev,back1:backs[1],back2:backs[2],
     back3:backs[3],back4:backs[4],prev:null};
   const expected=stackCards.front;
+  // The hero cover settles first. Then reveal the restored queue 1->4,
+  // with a short stagger; only four artwork layers are animated.
+  historyStaggerTimer=setTimeout(()=>{
+    historyStaggerTimer=0;
+    if(stackCards?.front===expected)stack.classList.add('history-stagger-active');
+  },250);
   historyHandoffTimer=setTimeout(()=>{
     historyHandoffTimer=0;
     if(stackCards?.front!==expected)return;
@@ -418,13 +492,13 @@ function transitionHistoryBack(){
     const previous=makeStackCard(previousPlayableId(),'prev-card');
     stack.appendChild(previous);
     stackCards.prev=previous;
-    stack.classList.remove('history-switching','is-sliding');
+    stack.classList.remove('history-switching','history-stagger-active','is-sliding');
     stackAnimating=false;
     if(stackCards.front.dataset.id!==String(current))stackMarkup();
     else{paintCoverAura(current);wakeCoverGlow(230);}
     if(queuedNavigation){const d=queuedNavigation;queuedNavigation=0;
       requestAnimationFrame(()=>d>0?next():prev());}
-  },420);
+  },1050);
 }
 
 function deckIdAt(offset){
@@ -650,7 +724,12 @@ function stackMarkup() {
     back3:makeStackCard(at(3),'back3'),back4:makeStackCard(at(4),'back4'),
     prev:makeStackCard(previousPlayableId(),'prev-card')};
   const stack=$('#stack');
-  stack.classList.remove('gesture-active','is-sliding','preview-prev','gesture-settling');
+  // Cancel any unfinished history handoff when the entire scene is rebuilt.
+  // Without this, a delayed callback could remove freshly assigned cards.
+  if(historyHandoffTimer){clearTimeout(historyHandoffTimer);historyHandoffTimer=0;}
+  if(historyStaggerTimer){clearTimeout(historyStaggerTimer);historyStaggerTimer=0;}
+  stack.classList.remove('gesture-active','is-sliding','preview-prev','gesture-settling',
+    'history-switching','history-stagger-active');
   stack.replaceChildren(cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
   stackCards=cards;
   paintCoverAura(current);
@@ -1472,7 +1551,7 @@ stack.addEventListener('pointerdown',e=>{
   if(e.isPrimary===false || stackAnimating || stack.classList.contains('gesture-settling'))return;
   if(deckMode && deckTransitioning)stopDeckMotion();
   swipe={pointer:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0,axis:null,
-    width:stack.clientWidth,lastY:e.clientY,lastTime:performance.now(),started:performance.now(),velocity:0,
+    width:stack.clientWidth,lastY:e.clientY,lastX:e.clientX,lastTime:performance.now(),started:performance.now(),velocity:0,velocityX:0,
     startDepth:deckMode?deckPaintDepth:0,depthValue:deckPaintDepth,painted:false,
     tapOffset:deckMode?Number(e.target.closest?.('.deck-card')?.dataset.offset):NaN};
   stack.setPointerCapture(e.pointerId);
@@ -1482,7 +1561,9 @@ stack.addEventListener('pointermove',e=>{
   if(!g||g.pointer!==e.pointerId||stackAnimating)return;
   g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
   const now=performance.now(),dt=Math.max(1,now-g.lastTime);
-  if(dt>6){g.velocity=.55*g.velocity+.45*((e.clientY-g.lastY)/dt);g.lastY=e.clientY;g.lastTime=now;}
+  if(dt>5){g.velocity=.55*g.velocity+.45*((e.clientY-g.lastY)/dt);
+    g.velocityX=.45*g.velocityX+.55*((e.clientX-g.lastX)/dt);
+    g.lastX=e.clientX;g.lastY=e.clientY;g.lastTime=now;}
   if(!g.axis){
     if(Math.max(Math.abs(g.dx),Math.abs(g.dy))<11)return;
     if(Math.abs(g.dy)>Math.abs(g.dx)*1.17){
@@ -1507,8 +1588,10 @@ stack.addEventListener('pointerup',e=>{
   if(!g||g.pointer!==e.pointerId)return;
   g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
   if(swipeFrame){cancelAnimationFrame(swipeFrame);swipeFrame=0;}
-  // Never repaint four moving layers synchronously on pointerup. The last
-  // composited gesture pose becomes the starting point of the transition.
+  // A fast 1-cm flick can complete before the next requestAnimationFrame.
+  // Commit its LAST pointer position before handing transforms to CSS, with
+  // no synchronous layout reads or artwork changes.
+  if(g.axis==='horizontal' && !deckMode)paintCoverGesture();
   swipe=null;
   // Re-enable rim opacity easing before the gesture commits a new playing cover.
   stack.classList.remove('gesture-active');
@@ -1517,14 +1600,27 @@ stack.addEventListener('pointerup',e=>{
     return;
   }
   if(g.axis==='horizontal'){
-    const accepted=Math.abs(g.dx)>Math.max(45,g.width*.16) &&
-      Math.abs(g.dx)>Math.abs(g.dy)*1.1;
+    const recentVelocity=(e.clientX-g.lastX)/Math.max(1,performance.now()-g.lastTime);
+    const flingSpeed=Math.max(Math.abs(g.velocityX),Math.abs(recentVelocity));
+    const distance=Math.abs(g.dx);
+    const accepted=(distance>Math.max(45,g.width*.16) ||
+       (distance>Math.max(20,g.width*.065) && flingSpeed>.48)) &&
+      distance>Math.abs(g.dy)*1.15;
+    stack.style.setProperty('--swipe-duration', Math.round(flingSpeed>.7?290:385)+'ms');
     if(deckMode){
       paintDeck(deckDepth,false);
       return;
     }
-    if(accepted){if(g.dx<0)next();else prev();}
-    else resetCoverGesture();
+    if(accepted){
+      // Let WebView COMMIT the finger pose for one paint before swapping DOM
+      // roles. For short fast flicks, otherwise both writes were coalesced and
+      // the card appeared to teleport into its final position.
+      stack.classList.add('gesture-settling');
+      requestAnimationFrame(()=>{
+        stack.classList.remove('gesture-settling');
+        if(g.dx<0)next();else prev();
+      });
+    }else resetCoverGesture();
     return;
   }
   // A tap on a visible depth cover selects that song; tapping during playback
@@ -2044,11 +2140,57 @@ $('#menuClose').onclick=closeTrackMenu;
 $('#trackMenu').addEventListener('click',e=>{if(e.target===$('#trackMenu'))closeTrackMenu();});
 $('#menuPlayNext').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)putNext(id);};
 $('#menuPlayNow').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)choose(id,1);};
+function currentNavTab(){
+  if(!$('#settingsPanel').hidden)return 'Настройки';
+  if($('#libraryPanel').classList.contains('open'))return 'Библиотека';
+  return 'Плеер';
+}
+function setActiveNav(tab){
+  document.querySelectorAll('.nav-item').forEach(b=>
+    b.classList.toggle('active',b.dataset.tab===tab));
+}
+function closeSettings(){
+  $('#settingsPanel').hidden=true;
+  setActiveNav($('#libraryPanel').classList.contains('open')?'Библиотека':'Плеер');
+}
+function showPlayer(){
+  if(!$('#settingsPanel').hidden)closeSettings();
+  if($('#libraryPanel').classList.contains('open'))closeLibrary();
+  setActiveNav('Плеер');
+}
 function closeLibrary(){
-  exitTrackSelection();hiddenView=false;closeTrackMenu();closeAlbum();$('#libraryPanel').classList.remove('open');
-  document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.tab==='Плеер'));
+  exitTrackSelection();hiddenView=false;closeTrackMenu();closeAlbum();
+  $('#libraryPanel').classList.remove('open');
+  setActiveNav(!$('#settingsPanel').hidden?'Настройки':'Плеер');
+}
+function openLibrary(reset=false){
+  if(sheetStage!=='closed')setQueueSheet('closed');
+  if(!$('#settingsPanel').hidden)$('#settingsPanel').hidden=true;
+  const open=$('#libraryPanel').classList.contains('open');
+  $('#libraryPanel').classList.add('open');
+  if(reset){
+    exitTrackSelection();hiddenView=false;closeTrackMenu();
+    closeAlbum();
+    $('#librarySearch').value='';searchTerm='';$('#clearSearch').hidden=true;
+    renderNativeLibrary('albums');
+    $('#libraryPanel').scrollTo({top:0,behavior:'smooth'});
+  }else if(!open){
+    renderNativeLibrary();
+    if(libraryLoaded && !hasLibraryPrefs)openLibraryConfig();
+  }
+  setActiveNav('Библиотека');
+  setReactiveVisual(reactiveGlow);
+}
+function showSettings(){
+  if(sheetStage!=='closed')setQueueSheet('closed');
+  $('#settingsPanel').hidden=false;
+  setActiveNav('Настройки');
+  applyTimelinePreference();
+  $('#reactiveGlowToggle').setAttribute('aria-checked',String(reactiveGlow));
+  setReactiveVisual(reactiveGlow);
 }
 function appNavigateBack(){
+  if(!$('#settingsPanel').hidden){closeSettings();return true;}
   if(selectingTracks){exitTrackSelection();return true;}
   if(hiddenView && $('#libraryPanel').classList.contains('open')){hiddenView=false;renderNativeLibrary('tracks');return true;}
   if($('#libraryConfig').classList.contains('open')){closeLibraryConfig(true);return true;}
@@ -2062,15 +2204,52 @@ function appNavigateBack(){
 window.appNavigateBack=appNavigateBack;
 document.querySelectorAll('.nav-item').forEach(button=>button.addEventListener('click',()=>{
   const tab=button.dataset.tab;
-  if(tab==='Библиотека'){
-    if(sheetStage!=='closed')setQueueSheet('closed');
-    document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b===button));
-    $('#libraryPanel').classList.add('open');
-    renderNativeLibrary();
-    if(libraryLoaded && !hasLibraryPrefs)openLibraryConfig();
-  }else if(tab==='Плеер')closeLibrary();
-  else toast('Настройки появятся в следующей версии');
+  if(tab==='Библиотека')openLibrary($('#libraryPanel').classList.contains('open') && $('#settingsPanel').hidden);
+  else if(tab==='Плеер')showPlayer();
+  else showSettings();
 }));
+$('#classicTimelineToggle').onclick=()=>{
+  classicTimeline=!classicTimeline;
+  try{localStorage.setItem(CLASSIC_TIMELINE_KEY,String(classicTimeline));}catch(_){}
+  applyTimelinePreference();
+};
+$('#reactiveGlowToggle').onclick=()=>setReactiveGlow(!reactiveGlow);
+$('#systemEqualizer').onclick=()=>{
+  if(native?.openSystemEqualizer)native.openSystemEqualizer();
+  else toast('Системный эквалайзер доступен в Android-приложении');
+};
+// Swipe navigation only across unused background space, never covers, rows,
+// controls, queue, system-back edge, or while the library scrolls vertically.
+const passiveNavigationTargets='button,a,input,textarea,select,svg,.stack,.timeline,.play,.bottom-nav,.album-tile,.library-row,.album-tracks,.track-menu-sheet,.library-config-sheet,.sheet,.track-title,.deck-track-title,.settings-group';
+let surfaceSwipe=null;
+const rootScreen=$('#screen');
+rootScreen.addEventListener('touchstart',e=>{
+  surfaceSwipe=null;
+  if(e.touches.length!==1 || sheetStage!=='closed' ||
+     !$('#settingsPanel').hidden || $('#trackMenu').classList.contains('open') ||
+     $('#libraryConfig').classList.contains('open'))return;
+  const touch=e.touches[0];
+  const rect=rootScreen.getBoundingClientRect();
+  if(touch.clientX-rect.left<26 || rect.right-touch.clientX<26)return;
+  if(e.target.closest?.(passiveNavigationTargets))return;
+  surfaceSwipe={x:touch.clientX,y:touch.clientY,tab:currentNavTab(),cancelled:false};
+},{passive:true});
+rootScreen.addEventListener('touchmove',e=>{
+  if(!surfaceSwipe || e.touches.length!==1)return;
+  const dy=Math.abs(e.touches[0].clientY-surfaceSwipe.y);
+  const dx=Math.abs(e.touches[0].clientX-surfaceSwipe.x);
+  if(dy>22 && dy>dx*.75)surfaceSwipe.cancelled=true;
+},{passive:true});
+rootScreen.addEventListener('touchend',e=>{
+  const g=surfaceSwipe;surfaceSwipe=null;
+  if(!g || g.cancelled || e.changedTouches.length!==1)return;
+  const dx=e.changedTouches[0].clientX-g.x;
+  const dy=e.changedTouches[0].clientY-g.y;
+  if(Math.abs(dx)<68 || Math.abs(dx)<Math.abs(dy)*1.6)return;
+  if(g.tab==='Плеер' && dx<0)openLibrary();
+  else if(g.tab==='Библиотека' && dx>0)showPlayer();
+},{passive:true});
+rootScreen.addEventListener('touchcancel',()=>{surfaceSwipe=null;},{passive:true});
 document.querySelectorAll('.lib-tab').forEach(button=>button.onclick=()=>{hiddenView=false;exitTrackSelection();renderNativeLibrary(button.dataset.mode);});
 $('#albumBack').onclick=closeAlbum;
 $('#librarySearch').addEventListener('input',e=>{
@@ -2180,13 +2359,14 @@ function frame(now) {
   // Schedule actual frames at the desired frequency instead of waking WebView
   // 60 times/second and immediately discarding most frames.
   const delay=document.hidden ? 1000 : obscured ? 500 :
-      scrub ? 26 : playing ? (lowPowerDevice ? 80 : 48) : 330;
+      scrub ? 26 : playing ? (classicTimeline ? (lowPowerDevice ? 80 : 48) : 110) : 330;
   setTimeout(()=>requestAnimationFrame(frame),delay);
   if(document.hidden || obscured)return;
   const speed=delay-1;
   if(now-lastWaveTime < speed)return;
   lastWaveTime=now;
   updateTimes(now);
+  if(!classicTimeline)return;
   const width=wave.clientWidth,height=wave.clientHeight;
   if(!width||!height)return;
   const ratio=Math.min(window.devicePixelRatio||1,1.1);
@@ -2230,6 +2410,11 @@ function frame(now) {
 
 stackMarkup();
 updatePlay();
+applyTimelinePreference();
+$('#reactiveGlowToggle').setAttribute('aria-checked',String(reactiveGlow));
+// Do not prompt for RECORD_AUDIO during startup; Android silently activates
+// an already-granted permission, or reports unavailable until toggled again.
+if(reactiveGlow && native?.resumeReactiveGlow)native.resumeReactiveGlow();
 renderQueue();
 requestAnimationFrame(frame);
 // MainActivity requests permission and scans only after the WebView is ready.
