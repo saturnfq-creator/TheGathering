@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.21: frequency-selective reactive lighting on top of the stable 0.20 player
+// The Gathering 0.22: 0.20 lighting composition with balanced spectral response
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -32,6 +32,20 @@ function setPowerSaver(enabled){
 // v0.18: saved per-device visual preferences. No audio capture until opted in.
 const CLASSIC_TIMELINE_KEY='tg.timeline.classic.v1';
 const REACTIVE_GLOW_KEY='tg.ambient.reactive.v1';
+const TRACK_BUTTONS_KEY='tg.player.trackbuttons.v1';
+let trackButtonsEnabled=false;
+try{trackButtonsEnabled=localStorage.getItem(TRACK_BUTTONS_KEY)==='true';}catch(_){}
+function applyTrackButtonPreference(){
+  $('#trackPrevious').hidden=!trackButtonsEnabled;
+  $('#trackNext').hidden=!trackButtonsEnabled;
+  $('#trackButtonsToggle')?.setAttribute('aria-checked',String(trackButtonsEnabled));
+}
+function setTrackButtons(enabled){
+  trackButtonsEnabled=!!enabled;
+  try{localStorage.setItem(TRACK_BUTTONS_KEY,String(trackButtonsEnabled));}catch(_){}
+  applyTrackButtonPreference();
+}
+
 let classicTimeline=false;let reactiveGlow=false;
 try{classicTimeline=localStorage.getItem(CLASSIC_TIMELINE_KEY)==='true';
  reactiveGlow=localStorage.getItem(REACTIVE_GLOW_KEY)==='true';}catch(_){}
@@ -43,37 +57,30 @@ function applyTimelinePreference(){
   updateTimes();
 }
 let reactiveAvailable=false;
-// RMS and three FFT bands arrive from native at 10-18 samples/second.
-// A local adaptive floor removes mastering-volume bias. Fast onset + slow
-// release lets a kick pulse several times during a consistently loud chorus.
+// Native passes RMS and three FFT bands 10–18 times/second. Unlike v0.21,
+// no band directly controls a lamp: a calibrated onset detector with hysteresis
+// and refractory periods drives a bounded, slowly decaying illumination envelope.
 let meterVisibleSent=null;
-const beatLight=$('#beatAura');
-const chordLight=$('#chordAura');
-const kickLight=$('#kickHalo');
-const reactiveBands={
-  bass:{floor:.2,prev:0,env:0,ready:0},
-  mids:{floor:.2,prev:0,env:0,ready:0},
-  highs:{floor:.2,prev:0,env:0,ready:0}
-};
-let loudFloor=.47;
-let broadEnvelope=0;
-let reactiveLast={bass:-1,soft:-1,chord:-1};
+const beatLight=$('#beatAura');        // original v0.20 soft light position
+const edgeLight=$('#edgeAura');        // EXACTLY overlaps the old stack::before
 const clamp01=n=>Math.max(0,Math.min(1,n));
+function makeReactiveBand(){return {mean:0,prev:0,noise:.03,ready:0,lastHit:-100,decay:0};}
+const reactiveBands={bass:makeReactiveBand(),mids:makeReactiveBand(),highs:makeReactiveBand()};
+let reactiveLevelFloor=.46,reactiveLevelBody=.46,reactiveWarmup=0;
+let reactiveSoft=0,reactiveLastTime=0,reactiveLastDraw=0;
+let reactiveLast={edge:-1,soft:-1};
 function isPlayerActuallyVisible(){
   return !document.hidden && !$('#libraryPanel')?.classList.contains('open') &&
     $('#settingsPanel')?.hidden !== false && !$('#overlay')?.classList.contains('open') &&
     !$('#libraryConfig')?.classList.contains('open') && !$('#trackMenu')?.classList.contains('open');
 }
 function resetReactiveLight(){
-  broadEnvelope=0;
-  loudFloor=.47;
-  for(const band of Object.values(reactiveBands)){
-    band.ready=0;band.env=0;band.prev=0;band.floor=.2;
-  }
-  reactiveLast={bass:-1,soft:-1,chord:-1};
+  reactiveLevelFloor=.46;reactiveLevelBody=.46;reactiveWarmup=0;
+  reactiveSoft=0;reactiveLastTime=0;reactiveLastDraw=0;
+  for(const band of Object.values(reactiveBands))Object.assign(band,makeReactiveBand());
+  reactiveLast={edge:-1,soft:-1};
   if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.84)';}
-  if(chordLight){chordLight.style.opacity='0';chordLight.style.transform='translate3d(0,0,0) scale(.86)';}
-  if(kickLight){kickLight.style.opacity='.78';kickLight.style.transform='translate3d(0,0,0) scale(1.04)';}
+  if(edgeLight){edgeLight.style.opacity='0';edgeLight.style.transform='translate3d(0,0,0) scale(1.02)';}
 }
 function setReactiveVisual(enabled){
   const active=!!enabled && reactiveAvailable && playing && isPlayerActuallyVisible();
@@ -84,7 +91,7 @@ function setReactiveVisual(enabled){
     meterVisibleSent=shouldMeter;
     native?.setReactiveMeterVisible?.(shouldMeter);
   }
-  if(!active)resetReactiveLight();
+  if(!active && reactiveLast.edge!==-1)resetReactiveLight();
 }
 function setReactiveGlow(enabled,fromNative=false){
   reactiveGlow=!!enabled;
@@ -108,60 +115,92 @@ window.nativeReactiveStatus=(available,message)=>{
   }
   setReactiveVisual(reactiveGlow);
 };
-function updateBandOnset(band, raw, gain, release){
+/**
+ * A transient must be a NEW rise relative to the preceding samples AND
+ * significantly stronger than ordinary FFT jitter. The ~220-280 ms refractory
+ * period prevents a distorted guitar or constant loud chorus from strobing.
+ * These bands are spectral groups, not claims to recognise specific instruments.
+ */
+function analyzeReactiveBand(band,raw,now,dt,{threshold,noiseFactor,cooldown,gain}){
   const value=clamp01(Number(raw)||0);
-  if(band.ready<8){band.floor+=(value-band.floor)*.22;band.ready++;}
-  else band.floor+=(value-band.floor)*(value<band.floor?.14:.022);
-  // Positive spectral flux detects repeat kicks or repeated guitar chords,
-  // even when the average track loudness stays consistently high.
-  const flux=Math.max(0,value-band.prev);
-  const againstFloor=Math.max(0,value-band.floor-.026);
-  const attack=clamp01(Math.max(flux*gain,againstFloor*gain*.50));
-  band.env=Math.max(attack,band.env*release);
+  if(band.ready<8){
+    band.mean+=(value-band.mean)*.28;
+    band.prev=value;
+    band.ready++;
+    return 0;
+  }
+  const rise=Math.max(0,value-band.prev);
+  // Slowly learn the running baseline; respond faster when the track gets quiet.
+  band.mean+=(value-band.mean)*(value<band.mean?.065:.025);
+  band.noise+=(Math.abs(value-band.prev)-band.noise)*.045;
   band.prev=value;
-  return band.env;
+  band.decay*=Math.exp(-dt/.29);
+  const minRise=Math.max(threshold,band.noise*noiseFactor);
+  const candidate=clamp01((rise-minRise)*gain + Math.max(0,value-band.mean-.19)*.40);
+  const isNewHit=candidate>.32 && now-band.lastHit>cooldown && value>band.mean+.055;
+  if(isNewHit){
+    band.decay=Math.max(band.decay,Math.min(.95,candidate*.76));
+    band.lastHit=now;
+  }
+  return band.decay;
 }
-/** Audio spectrum from Android Visualizer, already reduced to four floats.
- * Bass -> existing edged album halo; mids/highs -> second artwork colour;
- * total energy -> broad soft light. No pixel or filter changes per sample.
+/** v0.22 lighting: one restrained soft aura plus a matching pulse INSIDE the
+ * original edge-defined cover halo. Neither can change the layout/colour
+ * distribution from v0.20. No separate chord blob, permanent kick scaling or
+ * per-frame gradient edits; both elements only transform and fade.
  */
 window.nativeAudioSpectrum=(level,bass,mids,highs)=>{
   if(!reactiveGlow || !reactiveAvailable || !playing || !isPlayerActuallyVisible())return;
+  const now=performance.now()/1000;
+  const dt=reactiveLastTime?Math.max(.035,Math.min(.20,now-reactiveLastTime)):.065;
+  reactiveLastTime=now;
   const v=clamp01(Number(level)||0);
-  const b=updateBandOnset(reactiveBands.bass,bass,7.8,.66);
-  const m=updateBandOnset(reactiveBands.mids,mids,8.0,.73);
-  const h=updateBandOnset(reactiveBands.highs,highs,4.0,.60);
-  loudFloor+=(v-loudFloor)*(v<loudFloor?.12:.025);
-  const energy=clamp01(Math.max(0,v-loudFloor-.035)*3.1);
-  broadEnvelope=Math.max(energy,broadEnvelope*.87);
-  // A strong chorus increases the soft body of light, but repeated kick
-  // and guitar attacks still rise and fall independently, not flatline.
-  const kick=clamp01(b+.13*m);
-  const chord=clamp01(m+.25*h);
-  const soft=clamp01(.16*broadEnvelope+.53*kick+.48*chord);
-  const skipMoving=$('#stack')?.classList.contains('gesture-active') ||
+  // Calibrate briefly when a new track starts. It must not flash on its first
+  // captured FFT frame (previously a frequent source of seizure-like spikes).
+  if(reactiveWarmup<8){
+    reactiveWarmup++;
+    reactiveLevelFloor+=(v-reactiveLevelFloor)*.24;
+    reactiveLevelBody+=(v-reactiveLevelBody)*.24;
+  }else{
+    reactiveLevelFloor+=(v-reactiveLevelFloor)*(v<reactiveLevelFloor?.09:.006);
+    reactiveLevelBody+=(v-reactiveLevelBody)*(v>reactiveLevelBody?.065:.038);
+  }
+  const b=analyzeReactiveBand(reactiveBands.bass,bass,now,dt,
+    {threshold:.065,noiseFactor:1.75,cooldown:.24,gain:3.7});
+  const m=analyzeReactiveBand(reactiveBands.mids,mids,now,dt,
+    {threshold:.083,noiseFactor:1.90,cooldown:.31,gain:3.0});
+  // Upper band is an additional *hint* for guitar/snare attacks, never an
+  // independently flashing light. This prevents bright cymbal-heavy strobing.
+  const highBand=reactiveBands.highs;
+  const h=clamp01(Number(highs)||0);
+  highBand.prev=h;highBand.mean+=(h-highBand.mean)*.08;
+  const intensity=clamp01((reactiveLevelBody-reactiveLevelFloor-.055)*2.5);
+  const targetSoft=clamp01(intensity*.45 + b*.38 + m*.20);
+  // Attack > release, with a much longer, non-blinking afterglow than v0.21.
+  reactiveSoft+=(targetSoft-reactiveSoft)*(targetSoft>reactiveSoft?.22:.105);
+  const gesturing=$('#stack')?.classList.contains('gesture-active') ||
     $('#stack')?.classList.contains('is-sliding') ||
-    $('#stack')?.classList.contains('deck-mode');
-  // Pause only the expensive moving halo during an artwork gesture.
-  const actualKick=skipMoving?0:(lowPowerDevice?kick*.55:kick);
-  if(beatLight && Math.abs(soft-reactiveLast.soft)>.014){
-    beatLight.style.opacity=(soft*(lowPowerDevice?.72:.96)).toFixed(3);
-    beatLight.style.transform='translate3d(0,0,0) scale('+(.84+(lowPowerDevice?.30:.51)*soft).toFixed(3)+')';
+    $('#stack')?.classList.contains('deck-mode') ||
+    $('#stack')?.classList.contains('depth-drag');
+  // Draw no faster than ~12Hz on a normal device, ~8Hz on low-memory devices.
+  // No repeated synchronous layout measurements, canvas work or CSS filters.
+  if(now-reactiveLastDraw < (lowPowerDevice?.12:.082))return;
+  reactiveLastDraw=now;
+  const soft=gesturing?0:reactiveSoft;
+  const edge=gesturing?0:clamp01(b*.84+m*.17);
+  if(beatLight && Math.abs(soft-reactiveLast.soft)>.022){
+    beatLight.style.opacity=(soft*(lowPowerDevice?.24:.42)).toFixed(3);
+    beatLight.style.transform='translate3d(0,0,0) scale('+(.84+(lowPowerDevice?.09:.17)*soft).toFixed(3)+')';
     reactiveLast.soft=soft;
   }
-  if(chordLight && (Math.abs(chord-reactiveLast.chord)>.02)){
-    chordLight.style.opacity=(chord*(lowPowerDevice?.60:.87)).toFixed(3);
-    chordLight.style.transform='translate3d(0,0,0) scale('+(.86+(lowPowerDevice?.22:.39)*chord).toFixed(3)+')';
-    reactiveLast.chord=chord;
-  }
-  if(kickLight && (Math.abs(actualKick-reactiveLast.bass)>.018)){
-    kickLight.style.transform='translate3d(0,0,0) scale('+(1.04+.36*actualKick).toFixed(3)+')';
-    kickLight.style.opacity=(.78+.20*actualKick).toFixed(3);
-    reactiveLast.bass=actualKick;
+  if(edgeLight && Math.abs(edge-reactiveLast.edge)>.026){
+    edgeLight.style.opacity=(edge*(lowPowerDevice?.16:.26)).toFixed(3);
+    edgeLight.style.transform='translate3d(0,0,0) scale('+(1.02+edge*(lowPowerDevice?.05:.10)).toFixed(3)+')';
+    reactiveLast.edge=edge;
   }
 };
-// Backward compatibility with old browser demos and standalone amplitude tests.
-// Android 0.21 supplies independent FFT bands through nativeAudioSpectrum.
+// Older HTML tests and demos supplied amplitude only. The Android build uses
+// actual FFT bands. Feed a flat spectrum rather than synthesising fake kicks.
 window.nativeAudioLevel=(level)=>window.nativeAudioSpectrum(level,level,level,level);
 
 
@@ -436,30 +475,10 @@ function vividAlbumColor(hex){
   };
   return '#'+[f(0),f(8),f(4)].map(n=>n.toString(16).padStart(2,'0')).join('');
 }
-function secondaryAccentColor(primary,secondary){
-  const a=vividAlbumColor(primary),b=vividAlbumColor(secondary);
-  if(!/^#[a-f0-9]{6}$/i.test(a)||!/^#[a-f0-9]{6}$/i.test(b))return '#b9a2c2';
-  const aa=[1,3,5].map(i=>parseInt(a.slice(i,i+2),16));
-  const bb=[1,3,5].map(i=>parseInt(b.slice(i,i+2),16));
-  const distance=Math.hypot(...aa.map((v,i)=>v-bb[i]));
-  if(distance>=62)return b;
-  // Harmonised alternative instead of two indistinguishable brown spots.
-  const [r,g,bl]=aa.map(v=>v/255),max=Math.max(r,g,bl),min=Math.min(r,g,bl);
-  let hue=0;const delta=max-min;
-  if(delta){if(max===r)hue=((g-bl)/delta)%6;
-    else if(max===g)hue=(bl-r)/delta+2;
-    else hue=(r-g)/delta+4;}
-  hue=(hue*60+385)%360;
-  const s=.47,l=.62;
-  const c=(1-Math.abs(2*l-1))*s,x=c*(1-Math.abs((hue/60)%2-1)),base=l-c/2;
-  let vals=hue<60?[c,x,0]:hue<120?[x,c,0]:hue<180?[0,c,x]:
-    hue<240?[0,x,c]:hue<300?[x,0,c]:[c,0,x];
-  return '#'+vals.map(v=>Math.round((v+base)*255).toString(16).padStart(2,'0')).join('');
-}
 let ambientFront=0;
 let ambientColors='';
 function paintAmbientLight(colors){
-  const a=vividAlbumColor(colors[0]),b=secondaryAccentColor(colors[0],colors[1]);
+  const a=vividAlbumColor(colors[0]),b=vividAlbumColor(colors[1]);
   // Static light shared by queue and library, updated only when a playing
   // artwork palette actually changes. No separate animated overlay layers.
   const screen=$('#screen');
@@ -475,8 +494,7 @@ function paintAmbientLight(colors){
   next.style.setProperty('--ambient-one',a+'d8');
   next.style.setProperty('--ambient-two',b+'ca');
   // Only change gradient paint when the ACTUAL playing track changes.
-  if(beatLight){beatLight.style.setProperty('--beat-one',a+'d6');beatLight.style.setProperty('--beat-two',b+'c5');}
-  if(chordLight)chordLight.style.setProperty('--chord-one',b+'df');
+  if(beatLight){beatLight.style.setProperty('--beat-one',a+'de');beatLight.style.setProperty('--beat-two',b+'c5');}
   next.classList.add('visible');
   layers[ambientFront]?.classList.remove('visible');
   ambientFront=inactive;
@@ -490,14 +508,9 @@ function paintCoverAura(id,requestPalette=true) {
   const item=track(id);
   const colors=paletteCache.get(String(id))||item?.colors||DEFAULT_COLORS;
   const stack=$('#stack');
-  const a=vividAlbumColor(colors[0])+'c9',b=secondaryAccentColor(colors[0],colors[1])+'bd';
+  const a=vividAlbumColor(colors[0])+'c9',b=vividAlbumColor(colors[1])+'bd';
   if(stack.style.getPropertyValue('--aura-a')!==a)stack.style.setProperty('--aura-a',a);
   if(stack.style.getPropertyValue('--aura-b')!==b)stack.style.setProperty('--aura-b',b);
-  // Match the existing album halo palette, without invalidating the moving card tree.
-  if(kickLight){
-    if(kickLight.style.getPropertyValue('--aura-a')!==a)kickLight.style.setProperty('--aura-a',a);
-    if(kickLight.style.getPropertyValue('--aura-b')!==b)kickLight.style.setProperty('--aura-b',b);
-  }
   paintAmbientLight(colors);
   // Reset the onset detector on actual song changes, not on deck browsing.
   if(lastBeatTrack!==id){lastBeatTrack=id;resetReactiveLight();}
@@ -709,7 +722,7 @@ function enterDeckMode(){
     card.dataset.offset=String(i);
     deckCards.set(i,card);
   });
-  stack.replaceChildren(...deckCards.values());
+  stack.replaceChildren(edgeLight,...deckCards.values());
   stackCards=null;
   deckDepth=0;deckPaintDepth=0;
   // Enter browsing at precisely the normal-player visual state. The title and
@@ -867,7 +880,7 @@ function stackMarkup() {
   if(historyStaggerTimer){clearTimeout(historyStaggerTimer);historyStaggerTimer=0;}
   stack.classList.remove('gesture-active','is-sliding','preview-prev','gesture-settling',
     'history-switching','history-stagger-active');
-  stack.replaceChildren(cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
+  stack.replaceChildren(edgeLight,cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
   stackCards=cards;
   paintCoverAura(current);
   updatePlayerChrome();
@@ -1081,6 +1094,15 @@ function prev() {
     ? actualPrevious : order[(index()-1+order.length)%order.length];
   choose(candidate,-1,false,{historyReturn:!!actualPrevious});
 }
+// The optional buttons call precisely the same history-aware navigation as
+// a completed horizontal swipe. If the vertical queue was being browsed,
+// restore the normal deck before navigating so cards cannot remain in depth mode.
+function jumpTrack(direction){
+  if(deckMode){leaveDeckMode();stackMarkup();}
+  if(direction>0)next();else prev();
+}
+$('#trackPrevious').addEventListener('click',()=>jumpTrack(-1));
+$('#trackNext').addEventListener('click',()=>jumpTrack(1));
 function upcomingIds() {
   const pos = index();
   if (pos < 0) return [];
@@ -1922,7 +1944,7 @@ function applyHiddenLibraryChange(){
     current='';playing=false;nativeQueueReady=false;
     audio.pause();if(native?.clearVisibleQueue)native.clearVisibleQueue();
     else if(native?.setPlaying)native.setPlaying(false);
-    $('#stack').replaceChildren();
+    $('#stack').replaceChildren(edgeLight);
   }else{
     if(!active.has(previous))current=order[Math.min(previousPos,order.length-1)];
     history=history.filter(id=>active.has(String(id)));
@@ -2469,6 +2491,7 @@ $('#classicTimelineToggle').onclick=()=>{
   try{localStorage.setItem(CLASSIC_TIMELINE_KEY,String(classicTimeline));}catch(_){}
   applyTimelinePreference();
 };
+$('#trackButtonsToggle').onclick=()=>setTrackButtons(!trackButtonsEnabled);
 $('#reactiveGlowToggle').onclick=()=>setReactiveGlow(!reactiveGlow);
 $('#powerSaverToggle').onclick=()=>setPowerSaver(!perfSaver);
 $('#powerSaverToggle').setAttribute('aria-checked',String(perfSaver));
@@ -2675,6 +2698,7 @@ function frame(now) {
 stackMarkup();
 updatePlay();
 applyTimelinePreference();
+applyTrackButtonPreference();
 $('#reactiveGlowToggle').setAttribute('aria-checked',String(reactiveGlow));
 // Do not prompt for RECORD_AUDIO during startup; Android silently activates
 // an already-granted permission, or reports unavailable until toggled again.

@@ -814,70 +814,72 @@ html.ui-obscured .track-title.marquee #titleInner,
 @media (prefers-reduced-motion:reduce){.reactive-beat-light{transition:none!important;}}
 
 
-/* v0.21: three independent music responses; no animated blur or gradient paint.
-   1) artwork's existing half-defined stack aura -> kick/bass transient.
-   2) harmonic second-colour layer -> strums/power-chord transient.
-   3) broad soft glow -> total energy and combined transient.
-   Only compositor opacity / transform change on samples. */
-.reactive-chord-light{
- position:absolute;z-index:2;pointer-events:none;top:11%;left:0;width:100%;height:52%;
- border-radius:44%;contain:paint;opacity:0;
- background:radial-gradient(ellipse 42% 49% at 63% 46%,var(--chord-one,#bb9aafda),transparent 100%);
- transform:translate3d(0,0,0) scale(.86);transform-origin:56% 45%;
- transition:opacity 85ms linear,transform 85ms linear;
+/* v0.22: restore the EXACT 0.20 light composition. There are no new
+   background spots: the soft beatAura stays in its original location, and the
+   edge pulse lives INSIDE the existing stack halo, behind the album artwork.
+   Compositor transforms affect only these two layers, never the moving covers. */
+.reactive-edge-light{
+ position:absolute;z-index:0;pointer-events:none;inset:-26% -25% -24%;
+ border-radius:43%;opacity:0;contain:paint;
+ background:radial-gradient(ellipse 47% 49% at 35% 47%,var(--aura-a,#e6ac91bb),transparent 100%),
+            radial-gradient(ellipse 48% 51% at 69% 60%,var(--aura-b,#b3a7d1bb),transparent 100%),
+            radial-gradient(ellipse 43% 40% at 50% 51%,#f0d6b55a,transparent 95%);
+ transform:translate3d(0,0,0) scale(1.02);transform-origin:50% 50%;
+ transition:opacity 190ms ease-out,transform 190ms cubic-bezier(.15,.83,.3,1);
 }
-html.reactive-glow-on .reactive-chord-light{will-change:opacity,transform;}
-/* The original edge-defined stack halo remains visible when reactive mode is off. */
-html.reactive-glow-on .stack::before{
- opacity:var(--kick-opacity,.78)!important;
- transform:translate3d(0,0,0) scale(var(--kick-scale,1.04))!important;
- transition:transform 78ms linear,opacity 78ms linear!important;
-}
-html.reactive-glow-on .stack.gesture-active::before,
-html.reactive-glow-on .stack.is-sliding::before,
-html.reactive-glow-on .stack.deck-mode::before{
- opacity:.76!important;transform:translate3d(0,0,0) scale(1.04)!important;
- transition-duration:120ms!important;
-}
-html.lite-motion .reactive-chord-light{transition-duration:130ms;}
-html.lite-motion.reactive-glow-on .stack::before{transition-duration:130ms!important;}
-/* Prevent audio pulses from entering an open sheet or a different app tab. */
-html.ui-obscured .reactive-chord-light,html.ui-obscured .reactive-beat-light{
+html.reactive-glow-on .reactive-edge-light{will-change:opacity,transform;}
+/* Fade rather than snap: position and palette remain the approved v0.20 ones. */
+.reactive-beat-light{transition:opacity 195ms ease-out,transform 210ms cubic-bezier(.15,.83,.3,1);}
+html.lite-motion .reactive-edge-light{transition-duration:230ms;}
+.stack.deck-mode .reactive-edge-light,.stack.depth-drag .reactive-edge-light,
+.stack.gesture-active .reactive-edge-light,.stack.is-sliding .reactive-edge-light{
  opacity:0!important;will-change:auto!important;
 }
-@media (prefers-reduced-motion:reduce){.reactive-chord-light{transition:none!important;}}
-
-
-/* Isolate the kick-reactive HALF-DEFINED halo in its own compositor layer.
-   Do not update CSS variables on #stack: that would invalidate its five album
-   descendants on each audio frame and cause exactly the swipe lag we want to avoid. */
-.stack::before{display:none!important;}
-.kick-halo{
- position:absolute;z-index:3;pointer-events:none;top:17.8%;left:11.5%;
- width:77%;aspect-ratio:1;opacity:.78;transform:translate3d(0,0,0) scale(1.04);
- transition:opacity 85ms linear,transform 85ms linear;
+html.ui-obscured .reactive-beat-light,html.ui-obscured .reactive-edge-light{
+ opacity:0!important;will-change:auto!important;
 }
-.kick-halo::before{content:"";position:absolute;inset:-26% -25% -24%;border-radius:43%;
- background:radial-gradient(ellipse 47% 49% at 35% 47%,var(--aura-a,#e6ac91bb),transparent 100%),
- radial-gradient(ellipse 48% 51% at 69% 60%,var(--aura-b,#b3a7d1bb),transparent 100%),
- radial-gradient(ellipse 43% 40% at 50% 51%,#f0d6b55a,transparent 95%);
-}
-html.reactive-glow-on .kick-halo{will-change:opacity,transform;}
-html.lite-motion .kick-halo{transition-duration:130ms;}
+@media (prefers-reduced-motion:reduce){.reactive-edge-light{transition:none!important;}}
 
-@media (prefers-reduced-motion:reduce){.kick-halo{transition:none!important;}}
+/* v0.22: opt-in manual track navigation. The old swipe-first player remains
+   unchanged by default. Fixed-position controls have stable, small paint areas
+   and do not enter the album deck or touch the timeline. */
+.track-jump{
+ position:absolute;top:77%;z-index:8;
+ width:clamp(42px,12cqw,52px);height:clamp(42px,12cqw,52px);
+ display:grid;place-items:center;touch-action:manipulation;
+ border-radius:50%;border:1px solid #e8cdb687;
+ background:linear-gradient(145deg,#52463dbb,#282522e8);
+ box-shadow:inset 0 1px #ffffff42,0 5px 16px #0005;
+ color:#fff5e8;-webkit-tap-highlight-color:transparent;
+}
+.track-jump svg{width:53%;height:53%;fill:currentColor;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;}
+.track-jump[hidden]{display:none!important;}
+.track-jump.previous{left:27%;}
+.track-jump.next{right:27%;}
+.track-jump:active{background:#65584bdd;transform:scale(.94);}
+.track-jump:focus-visible{outline:2px solid #ffe3b9;outline-offset:3px;}
+/* Both navigation buttons move with the standalone play control on compact
+   portrait devices, leaving the bottom navigation bar unobstructed. */
+@media (max-height:700px) and (orientation:portrait){
+ .track-jump{top:75%;width:clamp(38px,11cqw,48px);height:clamp(38px,11cqw,48px);}
+}
+@media (orientation:landscape) and (max-height:560px){
+ .track-jump{top:76%;width:clamp(35px,8vh,48px);height:clamp(35px,8vh,48px);}
+ .track-jump.previous{left:5%;}
+ .track-jump.next{left:28%;right:auto;}
+}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
 <div class="reactive-beat-light" id="beatAura" aria-hidden="true"></div>
-<div class="reactive-chord-light" id="chordAura" aria-hidden="true"></div>
-<div class="kick-halo" id="kickHalo" aria-hidden="true"></div>
 <header class="header"><div class="eyebrow"><img class="brand-mark" src="brand_monochrome.png" alt=""/>СЕЙЧАС ИГРАЕТ</div><div class="topline"><button class="switcher" id="device">Очередь&nbsp; · &nbsp;Устройство</button><button class="queue-button" id="queueOpen" aria-label="Открыть очередь"><i></i><i></i><i></i></button></div></header>
-<div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"></div>
+<div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"><div class="reactive-edge-light" id="edgeAura" aria-hidden="true"></div></div>
 <div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
 <div class="deck-track-title" id="deckTitle" aria-live="off" aria-hidden="true"></div>
 <div class="timeline" id="timeline" aria-label="Перемотка"><canvas id="wave"></canvas><div class="timeline-static-fill" id="timelineStaticFill" aria-hidden="true"></div><span class="timeline-glass-shine" aria-hidden="true"></span></div>
 <button class="play" id="play" aria-label="Воспроизведение или пауза"></button>
+<button class="track-jump previous" id="trackPrevious" type="button" aria-label="Предыдущий трек" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5L8 12l11 7z" fill="currentColor" stroke="none"/></svg></button>
+<button class="track-jump next" id="trackNext" type="button" aria-label="Следующий трек" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l11 7-11 7z" fill="currentColor" stroke="none"/></svg></button>
 <div class="times"><span id="elapsed">1:42</span><span id="duration">4:18</span></div>
 
 <div class="overlay" id="overlay" aria-hidden="true"><div class="sheet" id="queueSheet" role="dialog" aria-label="Очередь воспроизведения"><div class="sheet-grab-area" id="queueGrab" aria-label="Свайп вверх — развернуть, вниз — свернуть"><span class="sheet-grip"></span></div><div class="sheet-header"><h2>Очередь воспроизведения</h2><button class="queue-shuffle-button" id="shuffleQueue" title="Включить перемешивание" aria-label="Включить перемешивание" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2c6.5 0 7.5 14 14 14h2m0 0-3-3m3 3-3 3M3 19h2c2.8 0 4.6-2.5 6.2-5.3M14 9.1C15.7 6.8 17.7 5 21 5m0 0-3-3m3 3-3 3"/></svg></button></div><div class="queue-caption">СЕЙЧАС ИГРАЕТ</div><div class="queue-now" id="queueNow"></div><div class="queue-caption">ДАЛЬШЕ В ОЧЕРЕДИ</div><div class="queue-list" id="queueList"></div><div class="foot"><span id="queueCount">Треков: 0</span></div></div></div>
@@ -917,6 +919,7 @@ html.lite-motion .kick-halo{transition-duration:130ms;}
  <header class="settings-heading"><img src="brand_monochrome.png" alt=""/><h2>Настройки</h2></header>
  <div class="settings-group">
   <div class="setting-row"><div><strong>Классический таймлайн</strong></div><button id="classicTimelineToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Классический таймлайн"><span></span></button></div>
+  <div class="setting-row"><div><strong>Кнопки переключения треков</strong></div><button id="trackButtonsToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Кнопки переключения треков"><span></span></button></div>
   <div class="setting-row"><div><strong>Подсветка в ритм музыки</strong></div><button id="reactiveGlowToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Подсветка в ритм музыки"><span></span></button></div>
   <div class="setting-row"><div><strong>Экономия энергии</strong></div><button id="powerSaverToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Экономия энергии"><span></span></button></div>
   <button id="systemEqualizer" type="button" class="settings-equalizer"><span><strong>Эквалайзер</strong></span><span class="settings-chevron" aria-hidden="true">›</span></button>
