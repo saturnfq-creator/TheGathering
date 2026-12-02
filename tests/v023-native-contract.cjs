@@ -1,0 +1,34 @@
+const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');
+const root=path.join(__dirname,'..');
+const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const html=read('app/src/main/assets/index.html');
+const js=read('app/src/main/assets/app.js');
+const native=read('app/src/main/java/com/thegathering/player/PlaybackService.kt');
+const activity=read('app/src/main/java/com/thegathering/player/MainActivity.kt');
+const gradle=read('app/build.gradle.kts');
+assert(gradle.includes('versionCode = 23') && gradle.includes('0.23.0-beta1'));
+// Exactly the user's three vector buttons: left and right overlaps, center switches state.
+assert(html.includes('class="tg-transport-icon"'));
+assert((html.match(/class="track-jump/g)||[]).length===2);
+assert(html.includes('class="tg-nav-icon"'));
+assert((html.match(/class="tg-nav-icon"/g)||[]).length===3 && html.includes('class="tg-nav-icon" opacity=".8"'));
+assert(html.includes('class="bottom-nav"') && html.includes('class="nav-label"'));
+assert(!html.includes('<canvas id="wave"'));
+assert(js.includes("$('#play').innerHTML = playing ?"));
+assert(js.includes("setTimeout(()=>frame(performance.now()),delay)"));
+assert(!js.includes('wave.getContext('));
+assert(html.includes('html:not(.modern-timeline) .play'));
+assert(html.includes('html.modern-timeline .play'));
+// Two envelopes: slow passage and tempered transient; no separate strobing blobs.
+assert(html.includes('ellipse 46% 41% at 44% 43%') && html.includes('inset:-26% -25% -24%'));
+assert(!html.includes('id="chordAura"') && !html.includes('id="kickHalo"'));
+assert(js.includes('reactiveLevelFloor') && js.includes('reactiveLevelBody'));
+assert(js.includes('floorTau=v<reactiveLevelFloor?1.6:26'));
+assert(js.includes('softTau=targetSoft>reactiveSoft?.76:1.75'));
+assert(js.includes('cooldown:.30') && js.includes('cooldown:.39'));
+assert(js.includes("'--tg-active-ambient-opacity'"));
+assert(js.includes('native?.setReactiveMeterVisible?.(shouldMeter)'));
+assert(native.includes('meter.getFft(fft)') && activity.includes('120L else 72L'));
+assert(html.includes('id="trackButtonsToggle"'));
+assert(html.includes('id="trackPrevious"')&&html.includes('id="trackNext"'));
+console.log('PASS v0.23 native/web visual contracts, timeline, vectors, audio');

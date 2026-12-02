@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.22: 0.20 lighting composition with balanced spectral response
+// The Gathering 0.23: original artwork layout, slower energy envelope and gentle beat accents
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -53,7 +53,7 @@ function applyTimelinePreference(){
   document.documentElement.classList.toggle('modern-timeline',!classicTimeline);
   $('#classicTimelineToggle')?.setAttribute('aria-checked',String(classicTimeline));
   const wave=$('#wave');
-  if(wave)wave.setAttribute('aria-hidden',String(!classicTimeline));
+  if(wave)wave.setAttribute('aria-hidden','true'); // Both glass timelines are now static
   updateTimes();
 }
 let reactiveAvailable=false;
@@ -79,6 +79,7 @@ function resetReactiveLight(){
   reactiveSoft=0;reactiveLastTime=0;reactiveLastDraw=0;
   for(const band of Object.values(reactiveBands))Object.assign(band,makeReactiveBand());
   reactiveLast={edge:-1,soft:-1};
+  document.documentElement.style.removeProperty('--tg-active-ambient-opacity');
   if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.84)';}
   if(edgeLight){edgeLight.style.opacity='0';edgeLight.style.transform='translate3d(0,0,0) scale(1.02)';}
 }
@@ -144,58 +145,68 @@ function analyzeReactiveBand(band,raw,now,dt,{threshold,noiseFactor,cooldown,gai
   }
   return band.decay;
 }
-/** v0.22 lighting: one restrained soft aura plus a matching pulse INSIDE the
- * original edge-defined cover halo. Neither can change the layout/colour
- * distribution from v0.20. No separate chord blob, permanent kick scaling or
- * per-frame gradient edits; both elements only transform and fade.
- */
+/** v0.23 music light. Choruses are handled by a LONG smooth energy envelope;
+ * drum hits independently produce a SHORT restrained pulse behind the art.
+ * Do not change any gradient, CSS blur, DOM order or artwork layout per sample.
+ * This is spectral activity detection, not real chorus/drum classification. */
 window.nativeAudioSpectrum=(level,bass,mids,highs)=>{
   if(!reactiveGlow || !reactiveAvailable || !playing || !isPlayerActuallyVisible())return;
   const now=performance.now()/1000;
-  const dt=reactiveLastTime?Math.max(.035,Math.min(.20,now-reactiveLastTime)):.065;
+  const dt=reactiveLastTime?Math.max(.035,Math.min(.20,now-reactiveLastTime)):.072;
   reactiveLastTime=now;
   const v=clamp01(Number(level)||0);
-  // Calibrate briefly when a new track starts. It must not flash on its first
-  // captured FFT frame (previously a frequent source of seizure-like spikes).
+  const bValue=clamp01(Number(bass)||0);
+  const mValue=clamp01(Number(mids)||0);
+  // Use 1s body and ~20s adaptive quiet reference. The long-term floor does
+  // not chase a chorus in a few beats; a loud sustained section stays lit.
   if(reactiveWarmup<8){
     reactiveWarmup++;
-    reactiveLevelFloor+=(v-reactiveLevelFloor)*.24;
-    reactiveLevelBody+=(v-reactiveLevelBody)*.24;
+    reactiveLevelFloor+=(v-reactiveLevelFloor)*.28;
+    reactiveLevelBody+=(v-reactiveLevelBody)*.28;
   }else{
-    reactiveLevelFloor+=(v-reactiveLevelFloor)*(v<reactiveLevelFloor?.09:.006);
-    reactiveLevelBody+=(v-reactiveLevelBody)*(v>reactiveLevelBody?.065:.038);
+    const floorTau=v<reactiveLevelFloor?1.6:26;
+    const bodyTau=v>reactiveLevelBody?.55:1.55;
+    reactiveLevelFloor+=(v-reactiveLevelFloor)*(1-Math.exp(-dt/floorTau));
+    reactiveLevelBody+=(v-reactiveLevelBody)*(1-Math.exp(-dt/bodyTau));
   }
-  const b=analyzeReactiveBand(reactiveBands.bass,bass,now,dt,
-    {threshold:.065,noiseFactor:1.75,cooldown:.24,gain:3.7});
-  const m=analyzeReactiveBand(reactiveBands.mids,mids,now,dt,
-    {threshold:.083,noiseFactor:1.90,cooldown:.31,gain:3.0});
-  // Upper band is an additional *hint* for guitar/snare attacks, never an
-  // independently flashing light. This prevents bright cymbal-heavy strobing.
+  const b=analyzeReactiveBand(reactiveBands.bass,bValue,now,dt,
+    {threshold:.035,noiseFactor:1.4,cooldown:.30,gain:4.7});
+  const m=analyzeReactiveBand(reactiveBands.mids,mValue,now,dt,
+    {threshold:.058,noiseFactor:1.6,cooldown:.39,gain:3.1});
+  // High band never triggers an independent flash; distorted guitars and
+  // cymbals often have a constant noisy high-frequency floor.
   const highBand=reactiveBands.highs;
   const h=clamp01(Number(highs)||0);
   highBand.prev=h;highBand.mean+=(h-highBand.mean)*.08;
-  const intensity=clamp01((reactiveLevelBody-reactiveLevelFloor-.055)*2.5);
-  const targetSoft=clamp01(intensity*.45 + b*.38 + m*.20);
-  // Attack > release, with a much longer, non-blinking afterglow than v0.21.
-  reactiveSoft+=(targetSoft-reactiveSoft)*(targetSoft>reactiveSoft?.22:.105);
+  const relativeEnergy=clamp01((reactiveLevelBody-reactiveLevelFloor-.026)*3.3);
+  const absoluteEnergy=clamp01((reactiveLevelBody-.36)*1.72);
+  const targetSoft=clamp01(relativeEnergy*.82+absoluteEnergy*.25);
+  // A slow tail is essential. No strobe even during uninterrupted power chords.
+  const softTau=targetSoft>reactiveSoft?.76:1.75;
+  reactiveSoft+=(targetSoft-reactiveSoft)*(1-Math.exp(-dt/softTau));
   const gesturing=$('#stack')?.classList.contains('gesture-active') ||
     $('#stack')?.classList.contains('is-sliding') ||
     $('#stack')?.classList.contains('deck-mode') ||
     $('#stack')?.classList.contains('depth-drag');
-  // Draw no faster than ~12Hz on a normal device, ~8Hz on low-memory devices.
-  // No repeated synchronous layout measurements, canvas work or CSS filters.
-  if(now-reactiveLastDraw < (lowPowerDevice?.12:.082))return;
+  if(now-reactiveLastDraw<(lowPowerDevice?.12:.082))return;
   reactiveLastDraw=now;
+  // During a swipe simply pause extra light, never touch the existing base.
   const soft=gesturing?0:reactiveSoft;
-  const edge=gesturing?0:clamp01(b*.84+m*.17);
-  if(beatLight && Math.abs(soft-reactiveLast.soft)>.022){
-    beatLight.style.opacity=(soft*(lowPowerDevice?.24:.42)).toFixed(3);
-    beatLight.style.transform='translate3d(0,0,0) scale('+(.84+(lowPowerDevice?.09:.17)*soft).toFixed(3)+')';
+  const edge=gesturing?0:clamp01(b*.90+m*.10);
+  // Main coloured backdrop is still the very same v0.20 layer. We only
+  // softly raise its alpha during a loud passage, never add new spots.
+  if(Math.abs(soft-reactiveLast.soft)>.014){
+    const alpha=(lowPowerDevice?.42:.68)+(lowPowerDevice?.075:.16)*soft;
+    document.documentElement.style.setProperty('--tg-active-ambient-opacity',alpha.toFixed(3));
+    if(beatLight){
+      beatLight.style.opacity=(soft*(lowPowerDevice?.39:.70)).toFixed(3);
+      beatLight.style.transform='translate3d(0,0,0) scale('+(.86+(lowPowerDevice?.13:.31)*soft).toFixed(3)+')';
+    }
     reactiveLast.soft=soft;
   }
-  if(edgeLight && Math.abs(edge-reactiveLast.edge)>.026){
-    edgeLight.style.opacity=(edge*(lowPowerDevice?.16:.26)).toFixed(3);
-    edgeLight.style.transform='translate3d(0,0,0) scale('+(1.02+edge*(lowPowerDevice?.05:.10)).toFixed(3)+')';
+  if(edgeLight&&Math.abs(edge-reactiveLast.edge)>.022){
+    edgeLight.style.opacity=(edge*(lowPowerDevice?.15:.28)).toFixed(3);
+    edgeLight.style.transform='translate3d(0,0,0) scale('+(1.02+edge*(lowPowerDevice?.052:.09)).toFixed(3)+')';
     reactiveLast.edge=edge;
   }
 };
@@ -347,9 +358,7 @@ let lastPlayIconState=null;
 function updatePlay() {
   if(lastPlayIconState===playing){setReactiveVisual(reactiveGlow);return;}
   lastPlayIconState=playing;
-  $('#play').innerHTML = playing
-    ? '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
-    : '<svg viewBox="0 0 24 24"><path d="M7 4 Q7 3 9 4 L20 11 Q22 12 20 13 L9 20 Q7 21 7 19Z"/></svg>';
+  $('#play').innerHTML = playing ? '<svg class="tg-transport-icon" xmlns="http://www.w3.org/2000/svg" viewBox="238.70 304.10 108.16 145.17" fill="currentColor" aria-hidden="true"><path d="M260.53 447.27 L257.55 447.27 C248.25 447.27 240.70 439.73 240.70 430.42 L240.70 322.95 C240.70 313.65 248.25 306.10 257.55 306.10 L260.53 306.10 C269.84 306.10 277.38 313.65 277.38 322.95 L277.38 430.42 C277.38 439.73 269.84 447.27 260.53 447.27" opacity="0.8"/><path d="M328.01 447.27 L325.03 447.27 C315.73 447.27 308.18 439.73 308.18 430.42 L308.18 322.95 C308.18 313.65 315.73 306.10 325.03 306.10 L328.01 306.10 C337.32 306.10 344.87 313.65 344.87 322.95 L344.87 430.42 C344.87 439.73 337.32 447.27 328.01 447.27" opacity="0.8"/></svg>' : '<svg class="tg-transport-icon" xmlns="http://www.w3.org/2000/svg" viewBox="238.90 300.88 129.18 151.85" fill="currentColor" aria-hidden="true"><path d="M261.84 308.37 L357.04 364.89 C366.09 370.26 366.09 383.35 357.04 388.73 L261.84 445.25 C252.60 450.73 240.90 444.07 240.90 433.33 L240.90 320.28 C240.90 309.54 252.60 302.88 261.84 308.37" opacity="0.96"/></svg>';
   $('#play').setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
   document.documentElement.classList.toggle('is-playing', !!playing);
   setReactiveVisual(reactiveGlow);
@@ -389,10 +398,8 @@ function updateTimes(now = performance.now()) {
     $('#duration').textContent=fmt(duration);
     lastTimelineAriaDuration=duration;
   }
-  if(!classicTimeline){
-    const progress=duration>0?Math.max(0,Math.min(1,seconds/duration)):0;
-    $('#timelineStaticFill').style.transform='scaleX('+progress.toFixed(5)+')';
-  }
+  const progress=duration>0?Math.max(0,Math.min(1,seconds/duration)):0;
+  $('#timelineStaticFill').style.transform='scaleX('+progress.toFixed(5)+')';
 }
 function updatePlayerChrome(deferOverflow=false) {
   const t = track();if (!t) return;
@@ -2631,68 +2638,15 @@ audio.onended=next;
 
 // 0.6: interpolate Media3 time, using a limited canvas refresh on modest devices.
 // Native 1024-point FFT supplies three compact bands; never render FFT arrays or blur each frame.
-const wave=$('#wave');
-const waveContext=wave.getContext('2d',{alpha:true});
-let cachedWaveFill=null,cachedWaveWidth=-1;
-function frame(now) {
+function frame(now){
   const obscured=$('#libraryPanel').classList.contains('open') ||
-      $('#overlay').classList.contains('open') || $('#trackMenu').classList.contains('open');
-  // Schedule actual frames at the desired frequency instead of waking WebView
-  // 60 times/second and immediately discarding most frames.
-  const delay=document.hidden ? 1500 : obscured ? 950 :
-      scrub ? 26 : playing ? (classicTimeline ? (lowPowerDevice ? 100 : 65) : 205) : 540;
-  // For the static timeline, update only 5 times/s. No rendering frame is
-  // needed until a classic-wave canvas frame is actually visible.
-  if(document.hidden || obscured || !classicTimeline){
-    setTimeout(()=>frame(performance.now()),delay);
-  } else {
-    setTimeout(()=>requestAnimationFrame(frame),delay);
-  }
-  if(document.hidden || obscured)return;
-  const speed=delay-1;
-  if(now-lastWaveTime < speed)return;
-  lastWaveTime=now;
-  updateTimes(now);
-  if(!classicTimeline)return;
-  const width=wave.clientWidth,height=wave.clientHeight;
-  if(!width||!height)return;
-  const ratio=Math.min(window.devicePixelRatio||1,1.1);
-  const w=Math.min(560,Math.round(width*ratio));
-  const h=Math.min(90,Math.round(height*ratio));
-  if(wave.width!==w||wave.height!==h){wave.width=w;wave.height=h;cachedWaveFill=null;cachedWaveWidth=-1;}
-  const c=waveContext;
-  if(!c || !track())return;
-  const dur=activeDuration();
-  const progress=dur>0 ? Math.min(1,visiblePosition(now)/dur) : 0;
-  c.clearRect(0,0,w,h); // Leave unplayed area physically transparent.
-  const filled=w*progress;
-  if(!cachedWaveFill||cachedWaveWidth!==w){
-    cachedWaveFill=c.createLinearGradient(0,0,w,0);
-    cachedWaveFill.addColorStop(0,'#fff0d5');
-    cachedWaveFill.addColorStop(.65,'#f4dbb7');
-    cachedWaveFill.addColorStop(1,'#d7b890');
-    cachedWaveWidth=w;
-  }
-  c.fillStyle=cachedWaveFill;
-  c.beginPath();c.moveTo(0,0);
-  const amplitude=Math.max(.65,Math.min(2,h*.035));
-  for(let y=0;y<=h;y+=Math.max(2,Math.round(h/18))){
-    c.lineTo(filled+Math.sin(y*.085+now*.0006)*amplitude,y);
-  }
-  c.lineTo(filled,h);c.lineTo(0,h);c.closePath();c.fill();
-  // Stroke the curved boundary itself, never a rectangular gradient strip.
-  if(filled>1 && filled<w-1){
-    c.save();c.beginPath();
-    for(let y=0;y<=h;y+=2){
-      const x=filled+Math.sin(y*.085+now*.0006)*amplitude;
-      if(y===0)c.moveTo(x,y);else c.lineTo(x,y);
-    }
-    c.lineWidth=1.6;
-    c.strokeStyle='#fff7e8b3';
-    // CSS gives the timeline its static halo; a per-frame canvas shadow
-    // would force extra blur rasterization on every progress update.
-    c.stroke();c.restore();
-  }
+    $('#settingsPanel').hidden===false || $('#overlay').classList.contains('open') ||
+    $('#trackMenu').classList.contains('open');
+  // Both glass timelines are static. Only the progress fill moves, at ~5 Hz.
+  // No Canvas work, no 60-Hz perpetual requestAnimationFrame on the player.
+  const delay=document.hidden?1500:obscured?950:scrub?45:playing?200:650;
+  setTimeout(()=>frame(performance.now()),delay);
+  if(!document.hidden && !obscured)updateTimes(now);
 }
 
 stackMarkup();

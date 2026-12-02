@@ -779,10 +779,10 @@ html.lite-motion .reactive-beat-light{transition-duration:145ms;}
 /* Never animate the big main album glow on its own. It changes palette only
    when a new track actually plays (a colour crossfade, not per-audio-frame). */
 html.reactive-glow-on .ambient-layer.visible{
-  transform:none!important;opacity:.68!important;transition:opacity 800ms ease!important;
+  transform:none!important;opacity:var(--tg-active-ambient-opacity,.68)!important;transition:opacity 300ms ease!important;
   will-change:auto!important;
 }
-html.lite-motion.reactive-glow-on .ambient-layer.visible{opacity:.42!important;}
+html.lite-motion.reactive-glow-on .ambient-layer.visible{opacity:var(--tg-active-ambient-opacity,.42)!important;}
 .stack::before{animation:none!important;will-change:auto!important;}
 /* The old stationary halo duplicates the glow of the cover's own travelling
    rim. Remove that entire oversized box-shadow layer. */
@@ -825,11 +825,11 @@ html.ui-obscured .track-title.marquee #titleInner,
             radial-gradient(ellipse 48% 51% at 69% 60%,var(--aura-b,#b3a7d1bb),transparent 100%),
             radial-gradient(ellipse 43% 40% at 50% 51%,#f0d6b55a,transparent 95%);
  transform:translate3d(0,0,0) scale(1.02);transform-origin:50% 50%;
- transition:opacity 190ms ease-out,transform 190ms cubic-bezier(.15,.83,.3,1);
+ transition:opacity 270ms ease-out,transform 310ms ease-out;
 }
 html.reactive-glow-on .reactive-edge-light{will-change:opacity,transform;}
 /* Fade rather than snap: position and palette remain the approved v0.20 ones. */
-.reactive-beat-light{transition:opacity 195ms ease-out,transform 210ms cubic-bezier(.15,.83,.3,1);}
+.reactive-beat-light{transition:opacity 350ms ease-out,transform 420ms ease-out;}
 html.lite-motion .reactive-edge-light{transition-duration:230ms;}
 .stack.deck-mode .reactive-edge-light,.stack.depth-drag .reactive-edge-light,
 .stack.gesture-active .reactive-edge-light,.stack.is-sliding .reactive-edge-light{
@@ -868,6 +868,88 @@ html.ui-obscured .reactive-beat-light,html.ui-obscured .reactive-edge-light{
  .track-jump.previous{left:5%;}
  .track-jump.next{left:28%;right:auto;}
 }
+
+/* v0.23: vector graphics are taken from the supplied Illustrator/PDF and SVG.
+   No inset circular controls; buttons remain 48x50px touch targets. */
+.play,.track-jump,html.modern-timeline .play{
+  display:grid!important;place-items:center!important;
+  width:clamp(50px,13cqw,65px)!important;height:clamp(46px,7.0vh,58px)!important;
+  min-width:44px!important;min-height:44px!important;aspect-ratio:auto!important;
+  border:0!important;border-radius:0!important;background:none!important;
+  box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+  padding:0!important;color:#fff4e8!important;outline-offset:2px!important;
+  -webkit-tap-highlight-color:transparent;
+}
+.play:active,.track-jump:active{opacity:.7;transform:translateX(-50%) scale(.94)!important;}
+.track-jump:active{transform:scale(.94)!important;}
+.tg-transport-icon,.play .tg-transport-icon,.track-jump .tg-transport-icon{
+  display:block!important;width:78%!important;height:79%!important;
+  fill:currentColor!important;stroke:none!important;filter:none!important;opacity:1!important;
+  overflow:visible;
+  filter:drop-shadow(0 1px 2px #1c1513b8)!important;
+}
+.play .tg-transport-icon path,.track-jump .tg-transport-icon path,
+.play svg path,.track-jump svg path{fill:currentColor!important;stroke:none!important;filter:none!important;}
+/* New timeline: play control below the rail, previous/next symmetrically placed. */
+html.modern-timeline .play{top:76%!important;left:50%!important;transform:translateX(-50%)!important;}
+.track-jump{top:76%!important;transform:none!important;}
+.track-jump.previous{left:calc(50% - 115px)!important;right:auto!important;}
+.track-jump.next{right:calc(50% - 115px)!important;left:auto!important;}
+/* Classic is the SAME simple glass rail, with only the Play/Pause icon inside.
+   The waveform canvas is deliberately removed from BOTH modes. */
+.timeline,html.modern-timeline .timeline{
+  background:linear-gradient(145deg,#fff8eb20,#c4b8ac0d 55%,#11131520)!important;
+  border:1px solid #fff3da70!important;
+  box-shadow:inset 0 1px 2px #ffffff57,0 0 17px #e9c29f21,0 8px 18px #0004!important;
+  -webkit-backdrop-filter:blur(7px) saturate(1.05)!important;
+  backdrop-filter:blur(7px) saturate(1.05)!important;
+}
+.timeline canvas{display:none!important;}
+.timeline-static-fill{display:block!important;inset:0 auto 0 0!important;width:100%!important;
+  transform-origin:left center;transform:scaleX(0);border-radius:0;
+  background:linear-gradient(90deg,#ffdfb8ad,#ead4b5c7 70%,#ffe8c9cd);
+  box-shadow:0 0 10px #eecfa46c;}
+.timeline-glass-shine{display:block!important;
+  background:linear-gradient(174deg,#fff6e63f 0%,#ffffff07 38%,transparent 60%,#1513102b 100%);
+  box-shadow:inset 0 1px 1px #fff8;}
+.timeline::after{display:none!important;}
+html:not(.modern-timeline) .play{left:13.6%!important;top:calc(64.3% + 1px)!important;transform:none!important;
+  height:calc(8% - 2px)!important;width:clamp(42px,11cqw,52px)!important;z-index:9;}
+html:not(.modern-timeline) .play:active{transform:scale(.94)!important;}
+/* Simple oval glass bar with the user's own three pictograms. */
+.bottom-nav{left:9%!important;right:9%!important;
+  bottom:max(1.9%,env(safe-area-inset-bottom))!important;
+  height:clamp(54px,13cqw,66px)!important;min-height:0!important;
+  border:0!important;border-radius:999px!important;
+  background:linear-gradient(150deg,#fff9e42b,#a59c9060 35%,#3a3430b8 85%)!important;
+  box-shadow:inset 0 1px 1px #ffffff3d,0 8px 24px #0003!important;
+  backdrop-filter:blur(10px) saturate(1.12)!important;
+  -webkit-backdrop-filter:blur(10px) saturate(1.12)!important;
+  overflow:hidden;
+}
+.nav-item{gap:0!important;min-height:44px;padding:4px 0!important;position:relative;
+  justify-content:center!important;align-items:center!important;color:#e5ded2a6!important;}
+.bottom-nav .nav-item svg.tg-nav-icon{display:block;width:35px;height:34px;
+  fill:currentColor!important;stroke:none!important;transition:opacity 160ms ease,color 160ms ease;}
+.bottom-nav .nav-item.active{color:#fff3df!important;}
+.bottom-nav .nav-item.active svg.tg-nav-icon{filter:drop-shadow(0 0 4px #f0c8976e);}
+.nav-label{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;
+ clip-path:inset(50%)!important;white-space:nowrap!important;}
+/* The track text no longer has the old heavy dark shadow. */
+.track-title,.deck-track-title{ text-shadow:0 1px 3px #110c0a88!important; }
+.song-artist{ text-shadow:0 1px 3px #110c0a66!important; }
+html.lite-motion .bottom-nav,html.lite-motion .timeline{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
+@media (max-height:700px) and (orientation:portrait){
+  html.modern-timeline .play,.track-jump{top:74%!important;}
+  html:not(.modern-timeline) .play{top:calc(62% + 1px)!important;height:calc(7% - 2px)!important;}
+}
+@media (orientation:landscape) and (max-height:560px){
+  .track-jump{top:75%!important;}
+  html.modern-timeline .play{top:75%!important;}
+  html:not(.modern-timeline) .play{left:5.8%!important;top:58.3%!important;height:9%!important;}
+  .track-jump.previous{left:5%!important;right:auto!important;}
+  .track-jump.next{left:28%!important;right:auto!important;}
+}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
@@ -876,10 +958,10 @@ html.ui-obscured .reactive-beat-light,html.ui-obscured .reactive-edge-light{
 <div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"><div class="reactive-edge-light" id="edgeAura" aria-hidden="true"></div></div>
 <div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
 <div class="deck-track-title" id="deckTitle" aria-live="off" aria-hidden="true"></div>
-<div class="timeline" id="timeline" aria-label="Перемотка"><canvas id="wave"></canvas><div class="timeline-static-fill" id="timelineStaticFill" aria-hidden="true"></div><span class="timeline-glass-shine" aria-hidden="true"></span></div>
-<button class="play" id="play" aria-label="Воспроизведение или пауза"></button>
-<button class="track-jump previous" id="trackPrevious" type="button" aria-label="Предыдущий трек" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5L8 12l11 7z" fill="currentColor" stroke="none"/></svg></button>
-<button class="track-jump next" id="trackNext" type="button" aria-label="Следующий трек" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M5 5l11 7-11 7z" fill="currentColor" stroke="none"/></svg></button>
+<div class="timeline" id="timeline" aria-label="Перемотка"><div class="timeline-static-fill" id="timelineStaticFill" aria-hidden="true"></div><span class="timeline-glass-shine" aria-hidden="true"></span></div>
+<button class="play" id="play" type="button" aria-label="Воспроизведение или пауза"></button>
+<button class="track-jump previous" id="trackPrevious" type="button" aria-label="Предыдущий трек" hidden><svg class="tg-transport-icon" xmlns="http://www.w3.org/2000/svg" viewBox="8.80 301.82 184.66 149.92" fill="currentColor" aria-hidden="true"><path d="M121.55 446.46 L16.22 383.92 C10.80 380.71 10.80 372.86 16.22 369.65 L121.55 307.11 C127.09 303.82 134.09 307.81 134.09 314.25 L134.09 439.32 C134.09 445.76 127.09 449.75 121.55 446.46" opacity="0.8"/><path d="M178.93 446.46 L73.60 383.92 C68.18 380.71 68.18 372.86 73.60 369.65 L178.93 307.11 C184.46 303.82 191.47 307.81 191.47 314.25 L191.47 439.32 C191.47 445.76 184.46 449.75 178.93 446.46" opacity="0.8"/></svg></button>
+<button class="track-jump next" id="trackNext" type="button" aria-label="Следующий трек" hidden><svg class="tg-transport-icon" xmlns="http://www.w3.org/2000/svg" viewBox="404.61 302.17 184.01 149.40" fill="currentColor" aria-hidden="true"><path d="M419.11 307.45 L524.06 369.76 C529.46 372.96 529.46 380.78 524.06 383.98 L419.11 446.29 C413.59 449.57 406.61 445.59 406.61 439.18 L406.61 314.56 C406.61 308.15 413.59 304.17 419.11 307.45" opacity="0.8"/><path d="M476.28 307.45 L581.23 369.76 C586.63 372.96 586.63 380.78 581.23 383.98 L476.28 446.29 C470.76 449.57 463.78 445.59 463.78 439.18 L463.78 314.56 C463.78 308.15 470.76 304.17 476.28 307.45" opacity="0.8"/></svg></button>
 <div class="times"><span id="elapsed">1:42</span><span id="duration">4:18</span></div>
 
 <div class="overlay" id="overlay" aria-hidden="true"><div class="sheet" id="queueSheet" role="dialog" aria-label="Очередь воспроизведения"><div class="sheet-grab-area" id="queueGrab" aria-label="Свайп вверх — развернуть, вниз — свернуть"><span class="sheet-grip"></span></div><div class="sheet-header"><h2>Очередь воспроизведения</h2><button class="queue-shuffle-button" id="shuffleQueue" title="Включить перемешивание" aria-label="Включить перемешивание" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2c6.5 0 7.5 14 14 14h2m0 0-3-3m3 3-3 3M3 19h2c2.8 0 4.6-2.5 6.2-5.3M14 9.1C15.7 6.8 17.7 5 21 5m0 0-3-3m3 3-3 3"/></svg></button></div><div class="queue-caption">СЕЙЧАС ИГРАЕТ</div><div class="queue-now" id="queueNow"></div><div class="queue-caption">ДАЛЬШЕ В ОЧЕРЕДИ</div><div class="queue-list" id="queueList"></div><div class="foot"><span id="queueCount">Треков: 0</span></div></div></div>
@@ -926,10 +1008,19 @@ html.ui-obscured .reactive-beat-light,html.ui-obscured .reactive-edge-light{
  </div>
  
 </section>
-<nav class="bottom-nav" id="bottomNav">
-<button class="nav-item active" data-tab="Плеер"><svg viewBox="0 0 24 24"><path d="M9 5L20 12L9 19Z" fill="currentColor" stroke="none"/></svg><span>Плеер</span></button>
-<button class="nav-item" data-tab="Библиотека"><svg viewBox="0 0 24 24"><path d="M4 4v16M9 4v16M14 6v14M19 3v17"/></svg><span>Библиотека</span></button>
-<button class="nav-item" data-tab="Настройки"><svg viewBox="0 0 24 24"><path d="M10.6 2.8h2.8l.5 2.1c.5.2 1 .5 1.5.9l2-.8 2 2-.8 2c.3.5.6 1 .8 1.5l2.1.5v2.8l-2.1.5c-.2.5-.5 1-.8 1.5l.8 2-2 2-2-.8c-.5.3-1 .6-1.5.8l-.5 2.1h-2.8l-.5-2.1c-.5-.2-1-.5-1.5-.8l-2 .8-2-2 .8-2c-.3-.5-.6-1-.8-1.5l-2.1-.5v-2.8l2.1-.5c.2-.5.5-1 .8-1.5l-.8-2 2-2 2 .8c.5-.4 1-.7 1.5-.9z"/><circle cx="12" cy="12" r="3"/></svg><span>Настройки</span></button>
+<nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
+<button class="nav-item active" type="button" data-tab="Плеер" aria-label="Плеер" title="Плеер"><svg class="tg-nav-icon" opacity=".8" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 179 199.19" fill="currentColor" aria-hidden="true"><ellipse cx="38.65" cy="99.6" rx="17.87" ry="65.57" />
+      <ellipse cx="77.6" cy="99.6" rx="16.68" ry="97.46" />
+      <ellipse cx="102.32" cy="99.6" rx="11.9" ry="74.46" />
+      <ellipse cx="136.35" cy="99.6" rx="15.77" ry="47.15" />
+      <ellipse cx="166.88" cy="99.6" rx="7.81" ry="25.79" />
+      <ellipse cx="7.81" cy="99.6" rx="7.81" ry="18.82" />
+    </svg><span class="nav-label">Плеер</span></button>
+<button class="nav-item" type="button" data-tab="Библиотека" aria-label="Библиотека" title="Библиотека"><svg class="tg-nav-icon" xmlns="http://www.w3.org/2000/svg" viewBox="179 0 211 199.19" fill="currentColor" aria-hidden="true"><rect opacity=".88" x="180.24" y="34.55" width="164.64" height="164.64" rx="65.87" ry="65.87" />
+      <rect opacity=".76" x="203.1" y="16.26" width="164.64" height="164.64" rx="65.87" ry="65.87" />
+      <rect opacity=".56" x="223.94" y="0" width="164.64" height="164.64" rx="65.87" ry="65.87" />
+    </svg><span class="nav-label">Библиотека</span></button>
+<button class="nav-item" type="button" data-tab="Настройки" aria-label="Настройки" title="Настройки"><svg class="tg-nav-icon" xmlns="http://www.w3.org/2000/svg" viewBox="385 0 203 199.19" fill="currentColor" aria-hidden="true"><path opacity=".8" d="M583.36,131.66c-9.46-7.68-15.51-19.4-15.51-32.53v-.79c0-13.14,6.05-24.86,15.51-32.53,4.05-3.28,5.62-8.79,3.93-13.72-7.57-22.02-24.34-39.75-45.72-48.61-5.67-2.35-12.29-.23-15.47,5.02-7.34,12.11-20.64,20.21-35.84,20.21h0c-15.2,0-28.5-8.1-35.84-20.21-3.18-5.24-9.79-7.37-15.45-5.02-20.81,8.62-37.25,25.65-45.09,46.85-1.94,5.23-.4,11.2,4.05,14.56,10.14,7.64,16.69,19.78,16.69,33.46v.79c0,13.67-6.55,25.81-16.69,33.46-4.36,3.28-6.04,9.12-4.17,14.24,8.46,23.16,27.15,41.4,50.62,49.2,4.88,1.62,10.3.11,13.57-3.85,7.68-9.31,19.3-15.24,32.31-15.24h0c13.01,0,24.63,5.93,32.31,15.24,3.27,3.97,8.71,5.47,13.59,3.85,23.94-7.96,42.91-26.77,51.11-50.6,1.7-4.94.15-10.47-3.91-13.77ZM490.49,127.58c-15.45,0-27.98-12.53-27.98-27.98s12.53-27.98,27.98-27.98,27.98,12.53,27.98,27.98-12.53,27.98-27.98,27.98Z"/></svg><span class="nav-label">Настройки</span></button>
 </nav>
 <div class="toast" id="toast"></div><input id="files" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" multiple hidden><audio id="audio"></audio></main>
 <script src="app.js"></script></body></html>

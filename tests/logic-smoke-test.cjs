@@ -128,7 +128,7 @@ assert(code.includes('tapOffset:deckMode?Number('));
 assert(code.includes('selectDeckCover(g.tapOffset)'));
 assert(html.includes('id="deckTitle"') && code.includes('deckLabelNodes=new Map()'));
 assert(!html.includes('filter:blur(19px);opacity:.55;\n  background:radial-gradient'));
-assert(code.includes('lowPowerDevice ? 100 : 65'));
+assert(code.includes('scrub?45:playing?200:650')); // v0.23 both timelines are static
 assert(code.includes('setReactiveMeterVisible')); // native polling is gated by UI visibility
 assert(code.includes('native.moveQueueItem('));
 assert(code.includes('function updateSheetSwipe('));
@@ -156,12 +156,12 @@ assert.deepEqual(calls.at(-1),['selectTrack',expectedNext]);
 assert(!html.includes('id="shuffle"'));
 assert(html.includes('id="shuffleQueue"'));
 assert(html.includes('class="cover-rim"')||code.includes('class="cover-rim"'));
-assert(code.includes('const amplitude=Math.max(.65,Math.min(2,h*.035));'));
+assert(!code.includes('wave.getContext(')); // v0.23 removes Canvas rendering
 // v0.11: prevent the performance regressions that prompted this release.
 assert(code.includes("classList.add('glow-muted')"));
 assert(!code.includes('rim.style.opacity=String(Math.max(0,1-progress))'));
-assert(code.includes("getContext('2d',{alpha:true})"));
-assert(code.includes('c.clearRect(0,0,w,h)'));
+assert(!code.includes("getContext('2d',{alpha:true})"));
+assert(!code.includes('c.clearRect(0,0,w,h)')); 
 assert(html.includes('.library-panel{\n  top:0!important;bottom:0!important'));
 assert(!html.includes('id="add"'));
 assert(java.includes('fun isLowRamDevice()'));
