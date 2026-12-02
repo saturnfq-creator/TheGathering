@@ -128,7 +128,8 @@ assert(code.includes('tapOffset:deckMode?Number('));
 assert(code.includes('selectDeckCover(g.tapOffset)'));
 assert(html.includes('id="deckTitle"') && code.includes('deckLabelNodes=new Map()'));
 assert(!html.includes('filter:blur(19px);opacity:.55;\n  background:radial-gradient'));
-assert(code.includes('lowPowerDevice ? 80 : 48'));
+assert(code.includes('lowPowerDevice ? 100 : 65'));
+assert(code.includes('setReactiveMeterVisible')); // native polling is gated by UI visibility
 assert(code.includes('native.moveQueueItem('));
 assert(code.includes('function updateSheetSwipe('));
 assert(code.includes('function crossfadeAlbumScene('));

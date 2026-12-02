@@ -1,26 +1,20 @@
-# The Gathering 0.19.0 Beta
+# The Gathering 0.20.0 Beta
 
-Это Android-проект для облачной сборки APK, **не готовый APK**.
-Список исправлений и ограничения тестирования: `CHANGELOG-0.19.md`.
+Android project for GitHub Actions (source ZIP, not the APK).
 
-## Сборка без Android Studio
+## Update
+1. Extract the archive and upload its **contents** to the root of your GitHub repository, including `app`, `.github`, and all Gradle files.
+2. Commit changes. Check `app/build.gradle.kts` has `versionCode = 20` and `versionName = "0.20.0-beta1"`.
+3. In Actions, open the latest successful run, download `TheGathering-v0.20-beta1-APK`, extract the artifact ZIP, and install `app-debug.apk`.
 
-1. Распакуйте этот ZIP.
-2. Загрузите **всё содержимое** распакованной папки в корень репозитория GitHub: папку `app`, папку `.github`, файлы Gradle и остальные файлы проекта. Сам ZIP загружать не нужно.
-3. После коммита проверьте `app/build.gradle.kts`: там должно быть `versionCode = 19`, `versionName = "0.19.0-beta1"`. В корневом `build.gradle.kts` уже указана версия Android Gradle Plugin `8.13.2`, вручную её менять не требуется.
-4. Во вкладке GitHub **Actions** откройте последнюю успешную сборку **Build The Gathering APK**.
-5. В **Artifacts** скачайте `TheGathering-v0.19-beta1-APK`, распакуйте и установите `app-debug.apk`.
+## Test on Android
+- Play 10 minutes with audio-reactive lighting **off**, then 10 minutes **on**, under the same conditions. Compare temperature, smoothness and battery draw.
+- In Settings, enable **Экономия энергии** to check if GPU effects are the main cause of heat. Use that mode on weaker devices.
+- When the music is quiet, the supplemental light should fade; on loud peaks it should flash and grow noticeably. Actual movement depends on RMS/peak dynamics and device Visualizer support.
+- Play/Pause should remain visible over either timeline.
+- Recheck rapid cover swipes, shuffle on 1500 tracks and background audio.
+- On compatible Android versions, the audio visualizer requires the system audio-capture permission. The feature is opt-in and does not create an audio recording.
+- If the phone is genuinely hot, stop the test rather than leaving the beta running.
 
-Если Android сообщает о несовместимой подписи, старая debug-APK могла быть подписана другим ключом. Удаление прежней тестовой версии сбросит сохранённые настройки плеера, но не удалит музыкальные файлы с телефона.
-
-## Проверки после установки
-
-- Нажимайте Shuffle прямо во время музыки: не должно быть пауз, пересоздания текущей обложки и мерцания списка.
-- Проверьте быстрые горизонтальные свайпы вперёд и назад на большой библиотеке.
-- В настройках переключите «Классический таймлайн»: символы Play/Pause яркие в обеих версиях.
-- Включите «Подсветка в ритм музыки»: на тихих фрагментах она слабее, на громких пиках заметно усиливается. Это реакция на уровень аудиосигнала, а не распознавание конкретного ритма.
-- В библиотеке откройте исполнителя; проверьте компактный выбор сортировки и переход по имени исполнителя из страницы альбома.
-
-## Ограничения
-
-В текущем окружении нет Android SDK и Gradle, поэтому **APK здесь не компилировалась и на настоящем Android не проверялась**. Тесты JavaScript и мобильного браузерного интерфейса пройдены; реальную непрерывность воспроизведения и нагрев телефона нужно подтвердить в следующей установке.
+**Build/runtime caution:** This environment has no Android SDK, so the APK has not been compiled or run on a phone here.
+See `CHANGELOG-0.20.md` for implementation details.

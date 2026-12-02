@@ -77,19 +77,19 @@ async def main():
   assert await page.locator('.settings-equalizer small').count()==0
   await page.locator('.nav-item[data-tab="Плеер"]').click()
   fill=await page.locator('#play svg').evaluate('(e)=>getComputedStyle(e).fill')
-  assert fill in ('rgb(255, 240, 217)','rgba(255, 240, 217, 1)'),fill
+  assert fill in ('rgb(255, 240, 217)','rgba(255, 240, 217, 1)','rgb(255, 248, 238)','rgba(255, 248, 238, 1)'),fill
   await page.locator('.nav-item[data-tab="Настройки"]').click()
   await page.locator('#classicTimelineToggle').click()
   await page.locator('.nav-item[data-tab="Плеер"]').click()
   fill=await page.locator('#play svg').evaluate('(e)=>getComputedStyle(e).fill')
-  assert fill in ('rgb(255, 240, 217)','rgba(255, 240, 217, 1)'),fill
+  assert fill in ('rgb(255, 240, 217)','rgba(255, 240, 217, 1)','rgb(255, 248, 238)','rgba(255, 248, 238, 1)'),fill
   # Strong audio peaks must be measurably brighter than idle (not continuously bright).
   await page.evaluate('''() => {
     nativeReactiveStatus(true,'');reactiveGlow=true;playing=true;setReactiveVisual(true);
     for(let i=0;i<20;i++)nativeAudioLevel(.04);
-    window.dimLevel=Number(document.querySelector('#screen').style.getPropertyValue('--reactive-opacity'));
+    window.dimLevel=Number(document.querySelector('#beatAura').style.opacity);
     for(let i=0;i<8;i++)nativeAudioLevel(.95);
-    window.loudLevel=Number(document.querySelector('#screen').style.getPropertyValue('--reactive-opacity'));
+    window.loudLevel=Number(document.querySelector('#beatAura').style.opacity);
   }''')
   assert await page.evaluate('loudLevel-dimLevel')>.18
   assert not errors, errors

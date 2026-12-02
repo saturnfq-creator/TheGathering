@@ -10,21 +10,31 @@ const DEFAULT_COLORS = ['#a48ca5', '#918e78'];
 const coverData = 'file:///android_asset/demo_cover.png';
 // Save image-processing and continuously composited glass effects on modest devices.
 // WebView often does not expose deviceMemory, so treat it only as an optional hint.
-const lowPowerDevice = (Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 3) ||
+const PERF_SAVER_KEY='tg.performance.saver.v1';
+let perfSaver=false;
+try{perfSaver=localStorage.getItem(PERF_SAVER_KEY)==='true';}catch(_){}
+const automaticLowPower = (Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 3) ||
   (Number(navigator.hardwareConcurrency) > 0 && Number(navigator.hardwareConcurrency) <= 4) ||
   !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
   !!(native && typeof native.isLowRamDevice==='function' && native.isLowRamDevice());
-if(lowPowerDevice) document.documentElement.classList.add('lite-motion');
+let lowPowerDevice=automaticLowPower || perfSaver;
+document.documentElement.classList.toggle('lite-motion',lowPowerDevice);
+function setPowerSaver(enabled){
+  perfSaver=!!enabled;
+  lowPowerDevice=automaticLowPower||perfSaver;
+  document.documentElement.classList.toggle('lite-motion',lowPowerDevice);
+  $('#powerSaverToggle')?.setAttribute('aria-checked',String(perfSaver));
+  try{localStorage.setItem(PERF_SAVER_KEY,String(perfSaver));}catch(_){}
+  // Canvas is not needed for the default static timeline. Lite mode also
+  // avoids GPU-expensive backdrop filters and moving secondary shadows.
+}
+
 // v0.18: saved per-device visual preferences. No audio capture until opted in.
 const CLASSIC_TIMELINE_KEY='tg.timeline.classic.v1';
 const REACTIVE_GLOW_KEY='tg.ambient.reactive.v1';
 let classicTimeline=false;let reactiveGlow=false;
 try{classicTimeline=localStorage.getItem(CLASSIC_TIMELINE_KEY)==='true';
  reactiveGlow=localStorage.getItem(REACTIVE_GLOW_KEY)==='true';}catch(_){}
-let reactiveAvailable=false;
-let reactiveFloor=.2;
-let reactiveEnvelope=0;
-let reactiveLastSample=0;
 function applyTimelinePreference(){
   document.documentElement.classList.toggle('modern-timeline',!classicTimeline);
   $('#classicTimelineToggle')?.setAttribute('aria-checked',String(classicTimeline));
@@ -32,13 +42,33 @@ function applyTimelinePreference(){
   if(wave)wave.setAttribute('aria-hidden',String(!classicTimeline));
   updateTimes();
 }
+let reactiveAvailable=false;
+let reactiveFloor=.5;
+let reactiveEnvelope=0;
+let reactiveSamples=0;
+let lastBeatScale=0;
+let lastBeatOpacity=0;
+let meterVisibleSent=null;
+const beatLight=$('#beatAura');
+function isPlayerActuallyVisible(){
+  return !document.hidden && !$('#libraryPanel')?.classList.contains('open') &&
+    $('#settingsPanel')?.hidden !== false && !$('#overlay')?.classList.contains('open') &&
+    !$('#libraryConfig')?.classList.contains('open') && !$('#trackMenu')?.classList.contains('open');
+}
 function setReactiveVisual(enabled){
-  const active=!!enabled && reactiveAvailable && playing;
+  const active=!!enabled && reactiveAvailable && playing && isPlayerActuallyVisible();
   document.documentElement.classList.toggle('reactive-glow-on',active);
+  document.documentElement.classList.toggle('ui-obscured',!isPlayerActuallyVisible());
+  // Only keep the native Visualizer allocated while the music screen is visible.
+  const shouldMeter=!!enabled && reactiveAvailable && playing && isPlayerActuallyVisible();
+  if(shouldMeter!==meterVisibleSent){
+    meterVisibleSent=shouldMeter;
+    native?.setReactiveMeterVisible?.(shouldMeter);
+  }
   if(!active){
     reactiveEnvelope=0;
-    $('#screen')?.style.removeProperty('--reactive-scale');
-    $('#screen')?.style.removeProperty('--reactive-opacity');
+    lastBeatScale=0;lastBeatOpacity=0;
+    if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.84)';}
   }
 }
 function setReactiveGlow(enabled,fromNative=false){
@@ -63,21 +93,35 @@ window.nativeReactiveStatus=(available,message)=>{
   }
   setReactiveVisual(reactiveGlow);
 };
+// True RMS/peak-driven onset detector: additional light is fully OFF at rest,
+// and flares on sudden loud events; the base album glow stays unchanged.
+// This is an amplitude-reactive effect, not musical BPM/beat recognition.
 window.nativeAudioLevel=(level)=>{
-  if(!reactiveGlow || !reactiveAvailable || !playing ||
-    $('#libraryPanel')?.classList.contains('open') || !$('#settingsPanel')?.hidden ||
-    document.hidden)return;
+  if(!reactiveGlow || !reactiveAvailable || !playing || !isPlayerActuallyVisible())return;
   const value=Math.max(0,Math.min(1,Number(level)||0));
-  // The old fixed 0.8-1.0 opacity made the effect constantly brighter.
-  // Track a slowly moving local loudness floor and emphasize transients.
-  reactiveFloor=reactiveFloor*.987 + value*.013;
-  const transient=Math.max(0,value-reactiveFloor);
-  const emphasis=Math.min(1,Math.pow(value,1.35)*.48 + transient*2.7);
-  // Quick attack, slower release: real musical peaks are visible, without FFT.
-  reactiveEnvelope += (emphasis-reactiveEnvelope)*(emphasis>reactiveEnvelope?.8:.24);
-  const screen=$('#screen');
-  screen.style.setProperty('--reactive-scale',(0.975+reactiveEnvelope*(lowPowerDevice?.11:.20)).toFixed(3));
-  screen.style.setProperty('--reactive-opacity',(.48+reactiveEnvelope*.52).toFixed(3));
+  if(!Number.isFinite(value))return;
+  if(reactiveSamples<7){
+    reactiveFloor+=(value-reactiveFloor)*.19;
+    reactiveSamples++;
+  }else{
+    // Faster adaptation on quiet breaks; slow adaptation during loud passages.
+    reactiveFloor+=(value-reactiveFloor)*(value<reactiveFloor?.095:.017);
+  }
+  const onset=Math.max(0,value-reactiveFloor-.026);
+  const impact=Math.min(1,onset*8.6);
+  const sustained=Math.min(.18,Math.max(0,reactiveFloor-.61)*.9);
+  const target=value<.34?0:Math.min(1,impact+sustained);
+  // Very fast attack, visible decaying afterglow, and no constant full brightness.
+  reactiveEnvelope+=(target-reactiveEnvelope)*(target>reactiveEnvelope?.90:.27);
+  const pulse=reactiveEnvelope<.025?0:reactiveEnvelope;
+  const opacity=Math.min(.97,pulse*.99);
+  const scale=.84+pulse*(lowPowerDevice?.43:.68); // clearly visible 0.84 -> 1.52
+  // Avoid repeated style writes on quantized / unchanged audio levels.
+  if(beatLight && (Math.abs(opacity-lastBeatOpacity)>.012 || Math.abs(scale-lastBeatScale)>.016)){
+    beatLight.style.opacity=opacity.toFixed(3);
+    beatLight.style.transform='translate3d(0,0,0) scale('+scale.toFixed(3)+')';
+    lastBeatOpacity=opacity;lastBeatScale=scale;
+  }
 };
 
 
@@ -173,6 +217,8 @@ let stackNeedsRebuild = false;
 let activeAlbumKey = null;
 let trackMenuId = null;
 let lastDisplayedSecond = -1;
+let lastTimelineAriaSecond=-1;
+let lastTimelineAriaDuration=-1;
 let importedCounter = 0;
 let queueDisplayLimit = 65;
 let titleMeasureFrame = 0;
@@ -218,7 +264,10 @@ function art(t, eager = false) {
   const cover = t.cover || t.coverUri;
   return backing + (cover ? '<img loading="' + (eager ? 'eager' : 'lazy') + '" decoding="async" src="' + esc(cover) + '" alt="" onerror="this.remove()">' : '');
 }
+let lastPlayIconState=null;
 function updatePlay() {
+  if(lastPlayIconState===playing){setReactiveVisual(reactiveGlow);return;}
+  lastPlayIconState=playing;
   $('#play').innerHTML = playing
     ? '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
     : '<svg viewBox="0 0 24 24"><path d="M7 4 Q7 3 9 4 L20 11 Q22 12 20 13 L9 20 Q7 21 7 19Z"/></svg>';
@@ -251,9 +300,16 @@ function updateTimes(now = performance.now()) {
     $('#elapsed').textContent = fmt(seconds);
     lastDisplayedSecond = wholeSecond;
   }
-  $('#duration').textContent = fmt(duration);
-  $('#timeline').setAttribute('aria-valuenow',String(Math.floor(seconds)));
-  $('#timeline').setAttribute('aria-valuemax',String(Math.floor(duration)));
+  // Avoid re-setting identical ARIA attributes on every progress tick.
+  if(wholeSecond!==lastTimelineAriaSecond){
+    $('#timeline').setAttribute('aria-valuenow',String(wholeSecond));
+    lastTimelineAriaSecond=wholeSecond;
+  }
+  if(duration!==lastTimelineAriaDuration){
+    $('#timeline').setAttribute('aria-valuemax',String(Math.floor(duration)));
+    $('#duration').textContent=fmt(duration);
+    lastTimelineAriaDuration=duration;
+  }
   if(!classicTimeline){
     const progress=duration>0?Math.max(0,Math.min(1,seconds/duration)):0;
     $('#timelineStaticFill').style.transform='scaleX('+progress.toFixed(5)+')';
@@ -313,6 +369,7 @@ let deckLabelNodes=new Map();
 let deckHorizontalTimer=0;
 let deckTransitioning=false;
 let lastAuraId='';
+let lastBeatTrack='';
 const paletteCache=new Map();
 const requestedPalettes=new Set();
 // Enhance a colour only when a cover changes. Never recolour on animation frames.
@@ -357,6 +414,8 @@ function paintAmbientLight(colors){
   if(!next)return;
   next.style.setProperty('--ambient-one',a+'d8');
   next.style.setProperty('--ambient-two',b+'ca');
+  // Only change gradient paint when the ACTUAL playing track changes.
+  if(beatLight){beatLight.style.setProperty('--beat-one',a+'de');beatLight.style.setProperty('--beat-two',b+'c5');}
   next.classList.add('visible');
   layers[ambientFront]?.classList.remove('visible');
   ambientFront=inactive;
@@ -374,6 +433,8 @@ function paintCoverAura(id,requestPalette=true) {
   if(stack.style.getPropertyValue('--aura-a')!==a)stack.style.setProperty('--aura-a',a);
   if(stack.style.getPropertyValue('--aura-b')!==b)stack.style.setProperty('--aura-b',b);
   paintAmbientLight(colors);
+  // Reset the onset detector on actual song changes, not on deck browsing.
+  if(lastBeatTrack!==id){lastBeatTrack=id;reactiveSamples=0;reactiveFloor=.5;reactiveEnvelope=0;}
   // Native samples a tiny cover in a background thread, once per ID.
   if(requestPalette && native?.requestCoverPalette && item?.coverUri &&
      (!lowPowerDevice || String(id)===String(current)) && !requestedPalettes.has(String(id))){
@@ -2343,6 +2404,8 @@ $('#classicTimelineToggle').onclick=()=>{
   applyTimelinePreference();
 };
 $('#reactiveGlowToggle').onclick=()=>setReactiveGlow(!reactiveGlow);
+$('#powerSaverToggle').onclick=()=>setPowerSaver(!perfSaver);
+$('#powerSaverToggle').setAttribute('aria-checked',String(perfSaver));
 $('#systemEqualizer').onclick=()=>{
   if(native?.openSystemEqualizer)native.openSystemEqualizer();
   else toast('Системный эквалайзер доступен в Android-приложении');
@@ -2487,9 +2550,15 @@ function frame(now) {
       $('#overlay').classList.contains('open') || $('#trackMenu').classList.contains('open');
   // Schedule actual frames at the desired frequency instead of waking WebView
   // 60 times/second and immediately discarding most frames.
-  const delay=document.hidden ? 1000 : obscured ? 500 :
-      scrub ? 26 : playing ? (classicTimeline ? (lowPowerDevice ? 80 : 48) : 110) : 330;
-  setTimeout(()=>requestAnimationFrame(frame),delay);
+  const delay=document.hidden ? 1500 : obscured ? 950 :
+      scrub ? 26 : playing ? (classicTimeline ? (lowPowerDevice ? 100 : 65) : 205) : 540;
+  // For the static timeline, update only 5 times/s. No rendering frame is
+  // needed until a classic-wave canvas frame is actually visible.
+  if(document.hidden || obscured || !classicTimeline){
+    setTimeout(()=>frame(performance.now()),delay);
+  } else {
+    setTimeout(()=>requestAnimationFrame(frame),delay);
+  }
   if(document.hidden || obscured)return;
   const speed=delay-1;
   if(now-lastWaveTime < speed)return;
@@ -2545,5 +2614,13 @@ $('#reactiveGlowToggle').setAttribute('aria-checked',String(reactiveGlow));
 // an already-granted permission, or reports unavailable until toggled again.
 if(reactiveGlow && native?.resumeReactiveGlow)native.resumeReactiveGlow();
 renderQueue();
+// Observe only high-level visibility changes: no polling the DOM for overlays.
+if(typeof MutationObserver!=='undefined'){
+  const reactiveVisibilityObserver=new MutationObserver(()=>setReactiveVisual(reactiveGlow));
+  for(const el of [$('#libraryPanel'),$('#settingsPanel'),$('#overlay'),$('#libraryConfig'),$('#trackMenu')]){
+    if(el)reactiveVisibilityObserver.observe(el,{attributes:true,attributeFilter:['class','hidden']});
+  }
+}
+document.addEventListener('visibilitychange',()=>setReactiveVisual(reactiveGlow));
 requestAnimationFrame(frame);
 // MainActivity requests permission and scans only after the WebView is ready.

@@ -761,9 +761,62 @@ html.reactive-glow-on .ambient-layer.visible{
 html.lite-motion.reactive-glow-on .ambient-layer.visible{transition-duration:145ms!important;}
 /* No off-centre supplementary background light alongside the progress bar. */
 .screen>.ambient-layer{top:0;bottom:0;}
+
+/* v0.20: composited, gated audio-reactive accent. The established album halo
+   is STATIC; the extra light has ZERO opacity between pronounced peaks. */
+.reactive-beat-light{
+  position:absolute;z-index:1;pointer-events:none;
+  left:-5%;top:7%;width:110%;height:65%;
+  contain:paint;border-radius:48%;opacity:0;
+  background:
+    radial-gradient(ellipse 46% 41% at 44% 43%,var(--beat-one,#d4a681dc),transparent 100%),
+    radial-gradient(ellipse 45% 37% at 62% 55%,var(--beat-two,#b89d8fd5),transparent 100%);
+  transform-origin:50% 46%;transform:translate3d(0,0,0) scale(.84);
+  transition:opacity 85ms linear,transform 100ms cubic-bezier(.15,.83,.3,1);
+}
+html.reactive-glow-on .reactive-beat-light{will-change:transform,opacity;}
+html.lite-motion .reactive-beat-light{transition-duration:145ms;}
+/* Never animate the big main album glow on its own. It changes palette only
+   when a new track actually plays (a colour crossfade, not per-audio-frame). */
+html.reactive-glow-on .ambient-layer.visible{
+  transform:none!important;opacity:.68!important;transition:opacity 800ms ease!important;
+  will-change:auto!important;
+}
+html.lite-motion.reactive-glow-on .ambient-layer.visible{opacity:.42!important;}
+.stack::before{animation:none!important;will-change:auto!important;}
+/* The old stationary halo duplicates the glow of the cover's own travelling
+   rim. Remove that entire oversized box-shadow layer. */
+.stack::after{display:none!important;}
+/* The moving cover-rim preserves the approved aesthetic but does not require
+   multiple concurrently rasterized glowing shadows while dragging. */
+.stack.is-sliding .cover-rim,.stack.gesture-active .cover-rim{box-shadow:none!important;}
+/* Default timeline is static, so keep its backing layer small and glass-like. */
+html.lite-motion .timeline,html.lite-motion .bottom-nav,
+html.lite-motion .play{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
+/* Always distinguish the icon from the light progress fill behind it.
+   Dark translucent smoked glass, bright solid white symbols, inset glint. */
+.play,html.modern-timeline .play{
+  background:linear-gradient(148deg,#4b3b34ed,#292321e8 65%,#302825f2)!important;
+  border:1px solid #e8cdb695!important;
+  box-shadow:inset 0 1px 0 #ffffff46,0 6px 20px #0007,0 0 9px #bd98752d!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
+.play svg,.play svg path,.play svg rect{
+  fill:#fff8ee!important;stroke:#fff8ee!important;opacity:1!important;
+  filter:drop-shadow(0 1px 1px #17100fb8);
+}
+/* Don't keep text moving underneath the library, settings or queue sheet. */
+html.ui-obscured .track-title.marquee #titleInner,
+.stack.is-sliding ~ .track-title.marquee #titleInner,
+.stack.gesture-active ~ .track-title.marquee #titleInner{
+  animation-play-state:paused!important;
+}
+@media (prefers-reduced-motion:reduce){.reactive-beat-light{transition:none!important;}}
+
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
+<div class="reactive-beat-light" id="beatAura" aria-hidden="true"></div>
 <header class="header"><div class="eyebrow"><img class="brand-mark" src="brand_monochrome.png" alt=""/>СЕЙЧАС ИГРАЕТ</div><div class="topline"><button class="switcher" id="device">Очередь&nbsp; · &nbsp;Устройство</button><button class="queue-button" id="queueOpen" aria-label="Открыть очередь"><i></i><i></i><i></i></button></div></header>
 <div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"></div>
 <div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
@@ -810,6 +863,7 @@ html.lite-motion.reactive-glow-on .ambient-layer.visible{transition-duration:145
  <div class="settings-group">
   <div class="setting-row"><div><strong>Классический таймлайн</strong></div><button id="classicTimelineToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Классический таймлайн"><span></span></button></div>
   <div class="setting-row"><div><strong>Подсветка в ритм музыки</strong></div><button id="reactiveGlowToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Подсветка в ритм музыки"><span></span></button></div>
+  <div class="setting-row"><div><strong>Экономия энергии</strong></div><button id="powerSaverToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Экономия энергии"><span></span></button></div>
   <button id="systemEqualizer" type="button" class="settings-equalizer"><span><strong>Эквалайзер</strong></span><span class="settings-chevron" aria-hidden="true">›</span></button>
  </div>
  

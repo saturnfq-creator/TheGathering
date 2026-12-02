@@ -49,13 +49,15 @@ class MainActivity : ComponentActivity() {
     private val pendingActions = ArrayDeque<(MediaController) -> Unit>()
     private var libraryScanRunning = false
     private var reactiveRequested = false
+    private var reactiveMeterVisible = true
+    private var meterNoDataSamples = 0
     private val meterPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if(granted && reactiveRequested) {
-            PlaybackService.enableLevelMeter(true)
+            PlaybackService.enableLevelMeter(foreground && reactiveMeterVisible)
             evaluate("window.nativeReactiveStatus(true, '')")
-            if(foreground){ main.removeCallbacks(levelProgress); main.post(levelProgress) }
+            if(foreground && reactiveMeterVisible){ main.removeCallbacks(levelProgress); main.post(levelProgress) }
         } else {
             reactiveRequested = false
             PlaybackService.enableLevelMeter(false)
@@ -64,11 +66,28 @@ class MainActivity : ComponentActivity() {
     }
     private val levelProgress = object : Runnable {
         override fun run() {
-            if(!destroyed && foreground && reactiveRequested) {
+            if(!destroyed && foreground && reactiveRequested && reactiveMeterVisible) {
+                // No capture work while buffering or paused. Media3 may keep
+                // playWhenReady=true even when the decoder is not producing audio.
+                if(controller?.isPlaying != true) {
+                    meterNoDataSamples = 0
+                    main.postDelayed(this, 350L)
+                    return
+                }
                 val value = PlaybackService.readLevel()
-                if(value>=0f && value.isFinite())
+                if(value>=0f && value.isFinite()) {
+                    meterNoDataSamples = 0
                     evaluate("window.nativeAudioLevel(${value.toString()})")
-                main.postDelayed(this, 85L) // ~12 Hz, no FFT or live blur
+                } else if(++meterNoDataSamples >= 20) {
+                    // Visualizer unavailable on this device or audio session:
+                    // don't leave a useless sampling loop running indefinitely.
+                    reactiveRequested = false
+                    meterNoDataSamples = 0
+                    PlaybackService.enableLevelMeter(false)
+                    evaluate("window.nativeReactiveStatus(false, 'Аудиовизуализация недоступна на этом устройстве')")
+                    return
+                }
+                main.postDelayed(this, if (isLowMemoryDevice()) 120L else 88L) // <= 12 Hz, no FFT
             }
         }
     }
@@ -287,9 +306,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val lowMemoryDevice: Boolean by lazy {
+        (getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+            ?.isLowRamDevice ?: false
+    }
+    private fun isLowMemoryDevice(): Boolean = lowMemoryDevice
+
     inner class AndroidBridge {
-        @JavascriptInterface fun isLowRamDevice(): Boolean =
-            (getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice ?: false
+        @JavascriptInterface fun isLowRamDevice(): Boolean = isLowMemoryDevice()
+
+        @JavascriptInterface fun setReactiveMeterVisible(visible: Boolean) {
+            main.post {
+                reactiveMeterVisible = visible
+                main.removeCallbacks(levelProgress)
+                PlaybackService.enableLevelMeter(reactiveRequested && foreground && visible)
+                if (reactiveRequested && foreground && visible) main.post(levelProgress)
+            }
+        }
 
         @JavascriptInterface fun scanLibrary() { scanAndSend() }
         @JavascriptInterface fun setReactiveGlow(enabled: Boolean) {
@@ -303,9 +336,9 @@ class MainActivity : ComponentActivity() {
                 }
                 if (ContextCompat.checkSelfPermission(this@MainActivity,
                         Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    PlaybackService.enableLevelMeter(true)
+                    PlaybackService.enableLevelMeter(foreground && reactiveMeterVisible)
                     evaluate("window.nativeReactiveStatus(true, '')")
-                    if(foreground) { main.removeCallbacks(levelProgress); main.post(levelProgress) }
+                    if(foreground && reactiveMeterVisible) { main.removeCallbacks(levelProgress); main.post(levelProgress) }
                 } else {
                     // Ask only as a result of a deliberate settings interaction.
                     meterPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -319,9 +352,9 @@ class MainActivity : ComponentActivity() {
                 if(ContextCompat.checkSelfPermission(this@MainActivity,
                         Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {
                     reactiveRequested=true
-                    PlaybackService.enableLevelMeter(true)
+                    PlaybackService.enableLevelMeter(foreground && reactiveMeterVisible)
                     evaluate("window.nativeReactiveStatus(true, '')")
-                    if(foreground){main.removeCallbacks(levelProgress); main.post(levelProgress)}
+                    if(foreground && reactiveMeterVisible){main.removeCallbacks(levelProgress); main.post(levelProgress)}
                 } else evaluate("window.nativeReactiveStatus(false, '')")
             }
         }
@@ -344,17 +377,20 @@ class MainActivity : ComponentActivity() {
         }
 
 
+        /** Parse a large playlist on the JavaScript-bridge worker, not on the
+         * Android UI thread. Only the final Media3 transaction runs on main. */
         @JavascriptInterface fun playQueue(playlistJson: String, selectedId: String) {
-            withPlayer { player ->
+            val parsed = try {
                 val entries = JSONArray(playlistJson)
+                if(entries.length() !in 1..10_000)return
                 val items = ArrayList<MediaItem>(entries.length())
                 var selectedIndex = 0
-                for (i in 0 until entries.length().coerceAtMost(10_000)) {
+                for(i in 0 until entries.length()) {
                     val t = entries.getJSONObject(i)
                     val uri = t.optString("uri")
-                    if (!uri.startsWith("content://")) continue
+                    if(!uri.startsWith("content://"))continue
                     val id = t.optString("id")
-                    if (id == selectedId) selectedIndex = items.size
+                    if(id == selectedId)selectedIndex = items.size
                     items.add(MediaItem.Builder()
                         .setMediaId(id)
                         .setUri(uri)
@@ -362,10 +398,16 @@ class MainActivity : ComponentActivity() {
                             .setTitle(t.optString("title", "Без названия"))
                             .setArtist(t.optString("artist", ""))
                             .setAlbumTitle(t.optString("album", ""))
-                            .build())
-                        .build())
+                            .build()).build())
                 }
-                if (items.isEmpty()) {
+                Pair(items,selectedIndex)
+            } catch (error: Exception) {
+                publishError("Не удалось прочитать очередь воспроизведения")
+                return
+            }
+            withPlayer { player ->
+                val (items,selectedIndex) = parsed
+                if(items.isEmpty()) {
                     publishError("Не удалось найти музыку для воспроизведения")
                 } else {
                     player.setMediaItems(items, selectedIndex, 0L)
@@ -608,6 +650,14 @@ class MainActivity : ComponentActivity() {
                 for (id in desired) reordered.add(byId[id] ?: return@withPlayer)
 
                 val currentId = player.currentMediaItem?.mediaId ?: return@withPlayer
+                // Normal UI reorders place the playing track first. Update just
+                // the future tail WITHOUT re-preparing the active decoder.
+                if(desired.firstOrNull() == currentId) {
+                    val playingIndex = player.currentMediaItemIndex
+                    if(playingIndex > 0)player.removeMediaItems(0, playingIndex)
+                    player.replaceMediaItems(1, player.mediaItemCount, reordered.drop(1))
+                    return@withPlayer
+                }
                 val newCurrentIndex = desired.indexOf(currentId)
                 if (newCurrentIndex < 0) return@withPlayer
                 val savedPosition = player.currentPosition.coerceAtLeast(0L)
@@ -627,7 +677,7 @@ class MainActivity : ComponentActivity() {
         foreground = true
         main.removeCallbacks(progress)
         main.post(progress)
-        if(reactiveRequested) {
+        if(reactiveRequested && reactiveMeterVisible) {
             PlaybackService.enableLevelMeter(true)
             main.removeCallbacks(levelProgress)
             main.post(levelProgress)

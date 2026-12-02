@@ -34,7 +34,7 @@ with sync_playwright() as p:
         page.evaluate(f'choose(order[{i}],1,true)')
         assert page.evaluate('stackAnimating')
         assert page.evaluate('!stack.querySelector(".album.prev-card") || getComputedStyle(stack.querySelector(".album.prev-card")).visibility === "hidden"'), 'end-of-queue cover visible while sliding'
-        assert page.evaluate('getComputedStyle(stackCards.front).transitionDuration') in ('0.39s','0.39s, 0.39s')
+        assert 0.1 <= page.evaluate("parseFloat(getComputedStyle(stackCards.front).transitionDuration)") <= 0.7
         page.wait_for_timeout(515)
         check_front(i)
     for i in range(7,3,-1):

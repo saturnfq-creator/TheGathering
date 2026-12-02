@@ -36,20 +36,23 @@ with sync_playwright() as p:
   assert preview['id']=='0',preview
   assert preview['visible']=='visible',preview
   page.mouse.up()
+  # The v0.17+ gesture resolves on the NEXT animation frame after pointerup.
+  page.wait_for_function("current === '0'",timeout=700)
   assert page.evaluate('current')=='0'
   assert page.evaluate('stackCards.front.dataset.id')=='0'
   assert page.evaluate('stack.classList.contains("history-switching")')
   assert page.evaluate('stack.querySelectorAll(".history-new-back").length')==4
   assert page.evaluate('stack.querySelectorAll(".history-outgoing").length')==0
-  page.wait_for_timeout(480)
+  page.wait_for_function('!stackAnimating',timeout=1700)
   assert not page.evaluate('stackAnimating')
   assert page.evaluate('!stack.classList.contains("history-switching")')
   assert page.evaluate('stack.querySelectorAll(".album").length')==6
   assert page.evaluate('stackCards.front.dataset.id')=='0'
   # Forward: back4 arrives from RIGHT, never recycled from a left preview.
   page.evaluate("choose('1',1)")
-  page.wait_for_timeout(408)
+  page.wait_for_function("stackCards.front.dataset.id==='1'",timeout=1200)
   assert page.evaluate('stackCards.front.dataset.id')=='1'
+  page.wait_for_function("!stackAnimating && stackCards.back4.dataset.id==='5'",timeout=1500)
   assert page.evaluate('stackCards.back4.dataset.id')=='5'
   assert page.evaluate('stack.querySelectorAll(".album").length')==6
   page.wait_for_timeout(440)
@@ -57,7 +60,7 @@ with sync_playwright() as p:
   for i in range(10):
     delta=(-1 if i%3!=2 else 1)*box['width']*.40
     page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+delta,y,steps=2);page.mouse.up()
-    page.wait_for_timeout(485)
+    page.wait_for_function('!stackAnimating',timeout=1600)
     assert page.evaluate('!stackAnimating'),i
     assert page.evaluate('stackCards.front.dataset.id===String(current)'),i
     assert page.evaluate('stack.querySelectorAll(".album").length')==6,i
