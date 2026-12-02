@@ -717,6 +717,50 @@ html.reactive-glow-on .ambient-layer.visible{
 html.lite-motion.reactive-glow-on .ambient-layer.visible{
  transition:transform 320ms ease-out,opacity 320ms ease-out!important;
 }
+
+/* v0.19 — visual refinements without changing The Gathering visual language. */
+/* Avoid a second coloured spot left of the timeline. Keep central artwork glow. */
+.ambient-layer{background:radial-gradient(ellipse 80% 37% at 50% 27%,var(--ambient-one,#d4a27dcc),transparent 79%)!important;}
+/* Freeze a constantly pulsing large gradient during fast card transitions. */
+html.is-playing .stack.is-sliding::before,
+html.is-playing .stack.gesture-active::before{animation-play-state:paused!important;}
+.stack.is-sliding .album{box-shadow:0 12px 25px #0005!important;}
+
+.play svg,.play svg path,.play svg rect{fill:#fff0d9!important;stroke:#fff0d9!important;opacity:1!important;}
+.play svg path{stroke-width:.35px;}
+.track-title,.deck-track-title{z-index:11!important;isolation:isolate;text-shadow:0 2px 6px #0e0a09c4;}
+.timeline{isolation:isolate;}
+/* Keep the existing centered timeline light; remove displaced satellite spots. */
+.timeline::before,.timeline-static-fill::after{display:none!important;}
+.artist-group-button{display:flex;align-items:center;gap:12px;padding:12px 0;width:100%;
+ background:transparent;border:0;border-bottom:1px solid #ffffff24;color:inherit;text-align:left;}
+.artist-group-button .group-label{flex:1;}
+.artist-page-tools{position:relative;display:flex;justify-content:flex-end;margin:2px 0 11px;}
+.artist-sort-trigger{min-width:122px;padding:9px 14px;border:1px solid #f1d4b93b;
+ background:#ffffff14;color:#e9d8c6;border-radius:20px;font-size:13px;}
+.artist-sort-menu{position:absolute;top:calc(100% + 6px);right:0;width:173px;z-index:20;
+ padding:6px;border:1px solid #f3dac67a;border-radius:15px;
+ background:linear-gradient(145deg,#53483fed,#292420f7);box-shadow:0 12px 25px #0008;}
+.artist-sort-menu[hidden]{display:none!important;}
+.artist-sort-choice{display:block;width:100%;text-align:left;background:transparent;border:0;
+ padding:10px 11px;border-radius:10px;font-size:13px;color:#e7d8c9;}
+.artist-sort-choice.active{background:#d7ac7d3e;color:#ffe4c5;}
+.artist-album-heading{font-size:clamp(13px,3.3cqw,17px);margin:18px 0 8px;
+ color:#f1d5b9;letter-spacing:.01em;}
+.album-hero .album-artist-link{font-size:inherit;font-weight:800;color:#f5d6b3;
+ border:0;background:transparent;padding:0;text-align:left;text-decoration:none;}
+.album-hero .album-artist-link:active{opacity:.7;}
+.album-detail-actions{gap:7px;}
+.album-detail-actions .album-play,.album-detail-actions .album-queue{
+ flex:0 1 auto;padding:9px 12px;font-size:clamp(11px,3cqw,14px);border-radius:17px;
+ white-space:nowrap;}
+/* Audio meter: dim at low level and pulse on loud transient; cheap compositor transforms. */
+html.reactive-glow-on .ambient-layer.visible{
+ transition:transform 85ms linear,opacity 85ms linear!important;
+}
+html.lite-motion.reactive-glow-on .ambient-layer.visible{transition-duration:145ms!important;}
+/* No off-centre supplementary background light alongside the progress bar. */
+.screen>.ambient-layer{top:0;bottom:0;}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
@@ -764,11 +808,11 @@ html.lite-motion.reactive-glow-on .ambient-layer.visible{
 <section class="settings-panel" id="settingsPanel" aria-label="Настройки" hidden>
  <header class="settings-heading"><img src="brand_monochrome.png" alt=""/><h2>Настройки</h2></header>
  <div class="settings-group">
-  <div class="setting-row"><div><strong>Классический таймлайн</strong><small>Анимированная волна и кнопка внутри шкалы</small></div><button id="classicTimelineToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Классический таймлайн"><span></span></button></div>
-  <div class="setting-row"><div><strong>Подсветка в ритм музыки</strong><small>Реагирует на уровень звучания. Нужен доступ к аудиосигналу; при отключении не расходует ресурсы.</small></div><button id="reactiveGlowToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Подсветка в ритм музыки"><span></span></button></div>
-  <button id="systemEqualizer" type="button" class="settings-equalizer"><span><strong>Эквалайзер</strong><small>Открыть системные звуковые эффекты, если доступны</small></span><span class="settings-chevron" aria-hidden="true">›</span></button>
+  <div class="setting-row"><div><strong>Классический таймлайн</strong></div><button id="classicTimelineToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Классический таймлайн"><span></span></button></div>
+  <div class="setting-row"><div><strong>Подсветка в ритм музыки</strong></div><button id="reactiveGlowToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Подсветка в ритм музыки"><span></span></button></div>
+  <button id="systemEqualizer" type="button" class="settings-equalizer"><span><strong>Эквалайзер</strong></span><span class="settings-chevron" aria-hidden="true">›</span></button>
  </div>
- <p class="settings-note">Настройки сохраняются на этом устройстве. Звук и очередь продолжают работать при открытых настройках.</p>
+ 
 </section>
 <nav class="bottom-nav" id="bottomNav">
 <button class="nav-item active" data-tab="Плеер"><svg viewBox="0 0 24 24"><path d="M9 5L20 12L9 19Z" fill="currentColor" stroke="none"/></svg><span>Плеер</span></button>

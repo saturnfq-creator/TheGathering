@@ -60,7 +60,7 @@ class PlaybackService : MediaSessionService() {
         val meter = levelMeter ?: return -1f
         return try {
             if(meter.getMeasurementPeakRms(levelMeasurement) != Visualizer.SUCCESS) -1f
-            else ((levelMeasurement.mRms / 100f + 52f) / 52f).coerceIn(0f,1f)
+            else ((levelMeasurement.mRms / 100f + 49f) / 45f).coerceIn(0f,1f)
         } catch (_: Exception) { -1f }
     }
 

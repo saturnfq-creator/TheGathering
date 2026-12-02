@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                 val value = PlaybackService.readLevel()
                 if(value>=0f && value.isFinite())
                     evaluate("window.nativeAudioLevel(${value.toString()})")
-                main.postDelayed(this, 160L) // 6 Hz, no FFT or live blur
+                main.postDelayed(this, 85L) // ~12 Hz, no FFT or live blur
             }
         }
     }
@@ -541,6 +541,44 @@ class MainActivity : ComponentActivity() {
                 player.prepare()
                 player.playWhenReady=shouldPlay
                 publishPlayerState()
+            }
+        }
+
+        /** Shuffle only upcoming songs: never replace or prepare the playing
+         * media item. A single future-tail replace avoids 1500 moves and keeps
+         * the active decoder and audio session running without interruption. */
+        @JavascriptInterface fun replaceUpcomingQueue(idsJson: String) {
+            val requested = try {
+                val array = JSONArray(idsJson)
+                if (array.length() > 20_000) return
+                ArrayList<String>(array.length()).apply {
+                    for (i in 0 until array.length()) add(array.getString(i))
+                }
+            } catch (_: Exception) { return }
+            if(requested.size != requested.toSet().size)return
+            withPlayer { player ->
+                if(!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS))return@withPlayer
+                val playingIndex = player.currentMediaItemIndex
+                if(playingIndex !in 0 until player.mediaItemCount)return@withPlayer
+                val playingId=player.currentMediaItem?.mediaId ?: return@withPlayer
+                if(requested.contains(playingId))return@withPlayer
+                val available=HashMap<String, MediaItem>(player.mediaItemCount*2)
+                for(i in 0 until player.mediaItemCount){
+                    val item=player.getMediaItemAt(i)
+                    available[item.mediaId]=item
+                }
+                if(requested.any{!available.containsKey(it)})return@withPlayer
+                val tail=ArrayList<MediaItem>(requested.size)
+                for(id in requested)tail.add(available[id] ?: return@withPlayer)
+                // Keep the active item but discard already-passed duplicates.
+                // Otherwise selecting a formerly played ID could seek to the
+                // old occurrence instead of its new shuffled position.
+                val oldTail=(playingIndex+1 until player.mediaItemCount).map {player.getMediaItemAt(it).mediaId}
+                if(playingIndex==0 && oldTail==requested)return@withPlayer
+                if(playingIndex>0)player.removeMediaItems(0,playingIndex)
+                // The selected item is now index 0 and its decoder is untouched.
+                // Only queued items beyond it are replaced; never prepare/seek.
+                player.replaceMediaItems(1,player.mediaItemCount,tail)
             }
         }
 

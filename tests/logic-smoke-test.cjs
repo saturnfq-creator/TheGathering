@@ -21,7 +21,8 @@ const native = {
   selectTrack:id=>calls.push(['selectTrack',id]),
   setPlaying:playing=>calls.push(['setPlaying',playing]),
   seekTo:seconds=>calls.push(['seekTo',seconds]),
-  reorderQueue:json=>calls.push(['reorderQueue',json])
+  reorderQueue:json=>calls.push(['reorderQueue',json]),
+  replaceUpcomingQueue:json=>calls.push(['replaceUpcomingQueue',json])
 };
 let testClock=10000;
 const sandbox = {
@@ -141,12 +142,12 @@ expr('deckMode=false;tracks.forEach(t=>{t.album="Same";t.albumId="same";});order
 calls.length=0;
 assert.equal(expr('shuffleUpcoming()'),true);
 assert.equal(expr('current'),'a');
-assert.equal(expr('history.length'),0);
+assert.equal(expr('history.length'),1); // Playback history survives shuffle.
 const shuffled=expr('order.slice()');
 assert.equal(shuffled[0],'a');
 assert.equal(JSON.stringify([...shuffled].sort()),JSON.stringify(['a','b','c','d']));
 assert.notEqual(JSON.stringify(shuffled),JSON.stringify(['a','b','c','d']));
-assert.deepEqual(calls.at(-1),['reorderQueue',JSON.stringify(shuffled)]);
+assert.deepEqual(calls.at(-1),['replaceUpcomingQueue',JSON.stringify(shuffled.slice(1))]);
 const expectedNext=shuffled[1];
 expr('next()');
 assert.equal(expr('current'),expectedNext);
@@ -184,14 +185,17 @@ const beforeLarge=Date.now();
 calls.length=0;
 assert.equal(expr('shuffleUpcoming()'),true);
 assert.equal(calls.length,1);
-assert.equal(calls[0][0],'reorderQueue');
-assert.equal(JSON.parse(calls[0][1]).length,1500);
+assert.equal(calls[0][0],'replaceUpcomingQueue');
+assert.equal(JSON.parse(calls[0][1]).length,1499);
 assert.equal(expr('shuffleUpcoming()'),true);
 assert.equal(calls.length,2);
-assert.equal(JSON.parse(calls[1][1]).length,1500);
+assert.equal(JSON.parse(calls[1][1]).length,1499);
 assert(Date.now()-beforeLarge<5000);
 const nativeReorder=java.slice(java.indexOf('fun reorderQueue('),java.indexOf('override fun onResume()'));
 assert(nativeReorder.includes('player.setMediaItems(reordered'));
 assert(!nativeReorder.includes('player.moveMediaItem('));
+const futureMethod=java.slice(java.indexOf('fun replaceUpcomingQueue('),java.indexOf('fun reorderQueue('));
+assert(futureMethod.includes('player.replaceMediaItems('));
+assert(!futureMethod.includes('player.setMediaItems(')&&!futureMethod.includes('player.prepare('));
 assert(html.includes('id="libraryConfig"')&&html.includes('id="titleArtist"'));
 console.log('PASS v0.13: 1500 tracks, sorted grouping, atomic native Shuffle contract, two-line title');

@@ -22,8 +22,9 @@ let classicTimeline=false;let reactiveGlow=false;
 try{classicTimeline=localStorage.getItem(CLASSIC_TIMELINE_KEY)==='true';
  reactiveGlow=localStorage.getItem(REACTIVE_GLOW_KEY)==='true';}catch(_){}
 let reactiveAvailable=false;
-let lastAudioLevelAt=0;
-let lastAudioLevel=0;
+let reactiveFloor=.2;
+let reactiveEnvelope=0;
+let reactiveLastSample=0;
 function applyTimelinePreference(){
   document.documentElement.classList.toggle('modern-timeline',!classicTimeline);
   $('#classicTimelineToggle')?.setAttribute('aria-checked',String(classicTimeline));
@@ -35,6 +36,7 @@ function setReactiveVisual(enabled){
   const active=!!enabled && reactiveAvailable && playing;
   document.documentElement.classList.toggle('reactive-glow-on',active);
   if(!active){
+    reactiveEnvelope=0;
     $('#screen')?.style.removeProperty('--reactive-scale');
     $('#screen')?.style.removeProperty('--reactive-opacity');
   }
@@ -66,12 +68,16 @@ window.nativeAudioLevel=(level)=>{
     $('#libraryPanel')?.classList.contains('open') || !$('#settingsPanel')?.hidden ||
     document.hidden)return;
   const value=Math.max(0,Math.min(1,Number(level)||0));
-  // Smooth sudden peaks without expensive blur, canvas, or repaint of artwork.
-  lastAudioLevel=lastAudioLevel*.65+value*.35;
-  lastAudioLevelAt=performance.now();
+  // The old fixed 0.8-1.0 opacity made the effect constantly brighter.
+  // Track a slowly moving local loudness floor and emphasize transients.
+  reactiveFloor=reactiveFloor*.987 + value*.013;
+  const transient=Math.max(0,value-reactiveFloor);
+  const emphasis=Math.min(1,Math.pow(value,1.35)*.48 + transient*2.7);
+  // Quick attack, slower release: real musical peaks are visible, without FFT.
+  reactiveEnvelope += (emphasis-reactiveEnvelope)*(emphasis>reactiveEnvelope?.8:.24);
   const screen=$('#screen');
-  screen.style.setProperty('--reactive-scale',(1+lastAudioLevel*(lowPowerDevice?.045:.09)).toFixed(3));
-  screen.style.setProperty('--reactive-opacity',(.80+lastAudioLevel*.20).toFixed(3));
+  screen.style.setProperty('--reactive-scale',(0.975+reactiveEnvelope*(lowPowerDevice?.11:.20)).toFixed(3));
+  screen.style.setProperty('--reactive-opacity',(.48+reactiveEnvelope*.52).toFixed(3));
 };
 
 
@@ -139,6 +145,10 @@ function scheduleSecondaryRefresh(immediate=false,delay=530){
   },530);
 }
 let libraryMode = 'albums';
+let activeArtistKey = null;
+let artistPageItems = null;
+let albumBeforeArtist = null;
+let artistSortMode = 'album';
 let libraryGroupCache = Object.create(null);
 let libraryLoaded = false;
 const LIBRARY_PREF_KEY = 'tg.library.visibility.v1';
@@ -995,6 +1005,62 @@ function refreshStackForQueue() {
   if(deckMode){paintDeck(deckDepth,false);return;}
   if(stackAnimating)stackNeedsRebuild=true;else stackMarkup();
 }
+// Only the future Media3 items are replaced. The current decoder is never
+// stopped/prepared again, even with 1500+ tracks in the library.
+// Shuffle must NOT call stackMarkup() or queueList.replaceChildren().
+// Reuse existing image nodes to avoid flashes and expensive WebView decoding.
+function refreshShuffledArtworkInPlace(){
+  if(deckMode){paintDeck(deckDepth,false);return;}
+  if(stackAnimating){stackNeedsRebuild=true;return;}
+  if(!stackCards || stackCards.front?.dataset.id!==String(current))return;
+  const pos=index(),n=order.length;
+  if(pos<0 || !n)return;
+  for(let offset=1;offset<=4;offset++){
+    const card=stackCards['back'+offset];
+    const id=order[(pos+offset)%n];
+    if(!card || card.dataset.id===id)continue;
+    const item=track(id);
+    if(!item)continue;
+    card.dataset.id=id;
+    fillStackCard(card,item,false);
+  }
+  // The hero and its bright travelling rim are intentionally untouched.
+}
+function renderShuffledQueueInPlace(){
+  if(dragQueue || !$('#overlay').classList.contains('open'))return;
+  const list=$('#queueList'),future=upcomingIds();
+  const visible=future.slice(0,queueDisplayLimit);
+  const existing=new Map(Array.from(list.querySelectorAll('.queue-item'))
+    .map(row=>[String(row.dataset.id),row]));
+  // Keep the current row, scroll position and all reusable artwork nodes.
+  for(let i=0;i<visible.length;i++){
+    const id=visible[i];
+    let row=existing.get(id);
+    if(!row){const t=track(id);if(!t)continue;row=queueItem(t);}
+    const at=list.children[i];
+    if(at!==row)list.insertBefore(row,at||null);
+  }
+  const ids=new Set(visible);
+  for(const row of Array.from(list.querySelectorAll('.queue-item'))){
+    if(!ids.has(String(row.dataset.id)))row.remove();
+  }
+  let more=list.querySelector('.queue-more');
+  if(future.length>visible.length){
+    if(!more){more=document.createElement('button');more.className='queue-more';
+      more.onclick=()=>{queueDisplayLimit+=75;renderQueue();};}
+    more.textContent='Показать ещё ('+(future.length-visible.length)+')';
+    list.appendChild(more);
+  }else if(more)more.remove();
+  $('#queueCount').textContent='В очереди: '+future.length;
+  updateShuffleButton();
+}
+function syncShuffleFutureToNative(){
+  if(!native || !nativeQueueReady || !track()?.uri)return;
+  if(native.replaceUpcomingQueue){
+    const future=upcomingIds().filter(id=>track(id)?.uri);
+    native.replaceUpcomingQueue(JSON.stringify(future));
+  }else syncQueueToNative();
+}
 function syncQueueToNative() {
   if(!native || !nativeQueueReady || !track()?.uri)return;
   const ids=order.filter(id=>!!track(id)?.uri);
@@ -1324,10 +1390,9 @@ function shuffleUpcoming(){
       :[String(current),...restored.filter(id=>id!==String(current))];
     order=rotated;
     resetShuffleMode();
-    history.length=0;
-    syncQueueToNative();
-    refreshStackForQueue();
-    renderQueue();
+    syncShuffleFutureToNative();
+    refreshShuffledArtworkInPlace();
+    renderShuffledQueueInPlace();
     return true;
   }
   const future=upcomingIds();
@@ -1341,10 +1406,10 @@ function shuffleUpcoming(){
   if(mixed.every((id,i)=>id===future[i]))mixed.push(mixed.shift());
   order=[String(current),...mixed];
   shuffleActive=true;updateShuffleButton();
-  history.length=0; // the prior linear back-stack no longer matches this queue
-  syncQueueToNative();
-  refreshStackForQueue();
-  renderQueue();
+  // Playback history is independent of the order of upcoming songs.
+  syncShuffleFutureToNative();
+  refreshShuffledArtworkInPlace();
+  renderShuffledQueueInPlace();
   return true;
 }
 $('#shuffleQueue').onclick=shuffleUpcoming;
@@ -2028,17 +2093,86 @@ function appendBatched(box,items,make,chunk=65) {
   }
 }
 
+function artistName(t){return String(t?.artist || 'Неизвестный исполнитель');}
+function artistTrackOrder(items){
+  const alpha=(a,b)=>a.title.localeCompare(b.title,'ru',{numeric:true});
+  return [...items].sort((a,b)=>artistSortMode==='alpha'?alpha(a,b):
+    (String(a.album||'Без альбома').localeCompare(String(b.album||'Без альбома'),'ru') ||
+     (Number(a.trackNumber||0)-Number(b.trackNumber||0)) || alpha(a,b)));
+}
+function openArtist(name,returnAlbum=null){
+  const songs=tracks.filter(t=>artistName(t)===name && (t.uri||t.url));
+  if(!songs.length)return;
+  releaseLibraryBatchObservers();
+  albumBeforeArtist=returnAlbum?.length?returnAlbum:null;
+  activeAlbumKey=null;
+  activeArtistKey=name;
+  artistPageItems=songs;
+  $('#libraryBrowse').hidden=true;
+  $('#albumDetail').hidden=false;
+  $('#albumBack').textContent='‹ Назад';
+  renderArtistPage();
+  $('#libraryPanel').scrollTop=0;
+}
+function renderArtistPage(){
+  if(!activeArtistKey || !artistPageItems)return;
+  releaseLibraryBatchObservers();
+  const root=$('#albumDetailBody');root.replaceChildren();
+  const songs=artistTrackOrder(artistPageItems);
+  const t=songs.find(t=>t.cover||t.coverUri)||songs[0];
+  const hero=document.createElement('div');hero.className='album-hero';
+  hero.innerHTML='<span class="album-tile-art">'+art(t,true)+'</span><div><h3>'+esc(activeArtistKey)+
+    '</h3><p>'+songs.length+' треков</p></div>';
+  const tools=document.createElement('div');tools.className='artist-page-tools';
+  const sort=document.createElement('button');sort.type='button';sort.className='artist-sort-trigger';
+  sort.textContent='Сортировка ▾';sort.setAttribute('aria-expanded','false');
+  const menu=document.createElement('div');menu.className='artist-sort-menu';menu.hidden=true;
+  for(const [mode,label] of [['alpha','По алфавиту'],['album','По альбомам']]){
+    const choice=document.createElement('button');choice.type='button';
+    choice.className='artist-sort-choice'+(artistSortMode===mode?' active':'');
+    choice.textContent=label;
+    choice.onclick=()=>{artistSortMode=mode;renderArtistPage();};
+    menu.append(choice);
+  }
+  sort.onclick=()=>{menu.hidden=!menu.hidden;sort.setAttribute('aria-expanded',String(!menu.hidden));};
+  tools.append(sort,menu);
+  const list=document.createElement('div');list.className='album-tracks artist-track-list';
+  root.append(hero,tools,list);
+  if(artistSortMode==='album'){
+    const rows=[];let lastAlbum=null;
+    for(const song of songs){
+      const name=song.album||'Без альбома';
+      if(name!==lastAlbum){rows.push({kind:'heading',title:name});lastAlbum=name;}
+      rows.push({kind:'track',song});
+    }
+    // One observer, one bounded list even with 1000 single-song albums.
+    appendBatched(list,rows,entry=>{
+      if(entry.kind==='track')return libraryRow(entry.song);
+      const heading=document.createElement('h4');heading.className='artist-album-heading';
+      heading.textContent=entry.title;return heading;
+    },65);
+  }else appendBatched(list,songs,libraryRow,65);
+}
+function closeDetail(){
+  if(activeArtistKey && albumBeforeArtist){const back=albumBeforeArtist;albumBeforeArtist=null;
+    activeArtistKey=null;artistPageItems=null;openAlbum(back);return;}
+  activeArtistKey=null;artistPageItems=null;albumBeforeArtist=null;
+  closeAlbum();
+}
 function openAlbum(items) {
   const songs=sortAlbumItems(items);
   if(!songs.length)return;
   activeAlbumKey=albumKey(songs[0]);
+  activeArtistKey=null;artistPageItems=null;
+  $('#albumBack').textContent='‹ Все альбомы';
   $('#libraryBrowse').hidden=true;
   $('#albumDetail').hidden=false;
   const root=$('#albumDetailBody');root.replaceChildren();
   const t=songs[0];
   const hero=document.createElement('div');hero.className='album-hero';
   hero.innerHTML='<span class="album-tile-art">'+art(t,true)+'</span><div><h3>'+esc(t.album||'Без альбома')+
-    '</h3><p>'+esc(t.artist)+'<br>'+songs.length+' треков</p></div>';
+    '</h3><p><button class="album-artist-link" type="button">'+esc(t.artist)+'</button><br>'+songs.length+' треков</p></div>';
+  hero.querySelector('.album-artist-link').onclick=()=>openArtist(artistName(t),songs);
   const actions=document.createElement('div');actions.className='album-detail-actions';
   const play=document.createElement('button');play.className='album-play';play.textContent='▶ Слушать альбом';
   play.onclick=()=>playEntireAlbum(songs.map(x=>x.id));
@@ -2046,11 +2180,11 @@ function openAlbum(items) {
   nextButton.textContent='＋ Играть следующим';nextButton.onclick=()=>moveAlbumNext(songs.map(x=>x.id));
   actions.append(play,nextButton);
   const list=document.createElement('div');list.className='album-tracks';
-  appendBatched(list,songs,libraryRow,65);
   root.append(hero,actions,list);
+  appendBatched(list,songs,libraryRow,65);
   $('#libraryPanel').scrollTop=0;
 }
-function closeAlbum(){activeAlbumKey=null;$('#albumDetail').hidden=true;$('#libraryBrowse').hidden=false;}
+function closeAlbum(){activeAlbumKey=null;activeArtistKey=null;artistPageItems=null;albumBeforeArtist=null;$('#albumDetail').hidden=true;$('#libraryBrowse').hidden=false;}
 function renderSearchMatches() {
   releaseLibraryBatchObservers();
   const box=$('#nativeLibraryList');box.replaceChildren();
@@ -2077,7 +2211,7 @@ function renderNativeLibrary(mode=libraryMode) {
   hiddenToggle.setAttribute('aria-label',hiddenToggle.title);
   $('#hiddenTrackCount').textContent=hiddenCount ? String(hiddenCount) : '';
   $('#panelHeading').textContent='Библиотека';
-  if(activeAlbumKey)closeAlbum();
+  if(activeAlbumKey || activeArtistKey)closeAlbum();
   $('#libraryTabs').hidden=!!searchTerm.trim();
   $('#libraryGroupTools').hidden=!!searchTerm.trim()||mode==='tracks';
   document.querySelectorAll('.lib-tab').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
@@ -2108,21 +2242,16 @@ function renderNativeLibrary(mode=libraryMode) {
     const grid=document.createElement('div');grid.className='album-grid';box.append(grid);
     appendBatched(grid,groups,createAlbumTile,30);return;
   }
-  // Artists keep their collapsible track lists; albums are always two-column tiles.
+  // Artist rows open a dedicated page, like albums; never expand a giant inline list.
   appendBatched(box,groups,items=>{
     const t=items[0];
-    const details=document.createElement('details');details.className='library-group';
-    const header=document.createElement('summary');
-    header.innerHTML='<span class="lib-cover">'+art(t)+'</span><span class="group-label"><strong>'+esc(t.artist)+
-      '</strong><small>'+items.length+' треков</small></span><span class="group-arrow">⌄</span>';
-    const list=document.createElement('div');list.className='group-tracks';
-    details.append(header,list);
-    details.addEventListener('toggle',()=>{
-      if(details.open && !list.childElementCount){
-        appendBatched(list,sortAlbumItems(items),libraryRow,65);
-      }
-    });
-    return details;
+    const button=document.createElement('button');
+    button.className='library-group artist-group-button';
+    button.type='button';
+    button.innerHTML='<span class="lib-cover">'+art(t)+'</span><span class="group-label"><strong>'+esc(t.artist)+
+      '</strong><small>'+items.length+' треков</small></span><span class="group-arrow">›</span>';
+    button.onclick=()=>openArtist(artistName(t));
+    return button;
   },30);
 }
 function openTrackMenu(id){
@@ -2196,7 +2325,7 @@ function appNavigateBack(){
   if($('#libraryConfig').classList.contains('open')){closeLibraryConfig(true);return true;}
   if($('#trackMenu').classList.contains('open')){closeTrackMenu();return true;}
   if(sheetStage!=='closed'){setQueueSheet('closed');return true;}
-  if(activeAlbumKey){closeAlbum();return true;}
+  if(activeAlbumKey || activeArtistKey){closeDetail();return true;}
   if($('#libraryPanel').classList.contains('open')){closeLibrary();return true;}
   if(deckMode){leaveDeckMode();stackMarkup();return true;}
   return false;
@@ -2251,7 +2380,7 @@ rootScreen.addEventListener('touchend',e=>{
 },{passive:true});
 rootScreen.addEventListener('touchcancel',()=>{surfaceSwipe=null;},{passive:true});
 document.querySelectorAll('.lib-tab').forEach(button=>button.onclick=()=>{hiddenView=false;exitTrackSelection();renderNativeLibrary(button.dataset.mode);});
-$('#albumBack').onclick=closeAlbum;
+$('#albumBack').onclick=closeDetail;
 $('#librarySearch').addEventListener('input',e=>{
   exitTrackSelection();hiddenView=false;searchTerm=e.target.value;
   $('#clearSearch').hidden=!searchTerm;
