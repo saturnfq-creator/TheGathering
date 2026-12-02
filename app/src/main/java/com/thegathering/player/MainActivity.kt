@@ -74,10 +74,11 @@ class MainActivity : ComponentActivity() {
                     main.postDelayed(this, 350L)
                     return
                 }
-                val value = PlaybackService.readLevel()
-                if(value>=0f && value.isFinite()) {
+                val spectrum = PlaybackService.readSpectrum()
+                if(spectrum != null && spectrum.level.isFinite()) {
                     meterNoDataSamples = 0
-                    evaluate("window.nativeAudioLevel(${value.toString()})")
+                    // Transmit four bounded numbers, never FFT arrays.
+                    evaluate("window.nativeAudioSpectrum(${spectrum.level},${spectrum.bass},${spectrum.mids},${spectrum.highs})")
                 } else if(++meterNoDataSamples >= 20) {
                     // Visualizer unavailable on this device or audio session:
                     // don't leave a useless sampling loop running indefinitely.
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
                     evaluate("window.nativeReactiveStatus(false, 'Аудиовизуализация недоступна на этом устройстве')")
                     return
                 }
-                main.postDelayed(this, if (isLowMemoryDevice()) 120L else 88L) // <= 12 Hz, no FFT
+                main.postDelayed(this, if (isLowMemoryDevice()) 95L else 56L) // 10-18 Hz; one tiny FFT
             }
         }
     }

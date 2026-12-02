@@ -813,10 +813,65 @@ html.ui-obscured .track-title.marquee #titleInner,
 }
 @media (prefers-reduced-motion:reduce){.reactive-beat-light{transition:none!important;}}
 
+
+/* v0.21: three independent music responses; no animated blur or gradient paint.
+   1) artwork's existing half-defined stack aura -> kick/bass transient.
+   2) harmonic second-colour layer -> strums/power-chord transient.
+   3) broad soft glow -> total energy and combined transient.
+   Only compositor opacity / transform change on samples. */
+.reactive-chord-light{
+ position:absolute;z-index:2;pointer-events:none;top:11%;left:0;width:100%;height:52%;
+ border-radius:44%;contain:paint;opacity:0;
+ background:radial-gradient(ellipse 42% 49% at 63% 46%,var(--chord-one,#bb9aafda),transparent 100%);
+ transform:translate3d(0,0,0) scale(.86);transform-origin:56% 45%;
+ transition:opacity 85ms linear,transform 85ms linear;
+}
+html.reactive-glow-on .reactive-chord-light{will-change:opacity,transform;}
+/* The original edge-defined stack halo remains visible when reactive mode is off. */
+html.reactive-glow-on .stack::before{
+ opacity:var(--kick-opacity,.78)!important;
+ transform:translate3d(0,0,0) scale(var(--kick-scale,1.04))!important;
+ transition:transform 78ms linear,opacity 78ms linear!important;
+}
+html.reactive-glow-on .stack.gesture-active::before,
+html.reactive-glow-on .stack.is-sliding::before,
+html.reactive-glow-on .stack.deck-mode::before{
+ opacity:.76!important;transform:translate3d(0,0,0) scale(1.04)!important;
+ transition-duration:120ms!important;
+}
+html.lite-motion .reactive-chord-light{transition-duration:130ms;}
+html.lite-motion.reactive-glow-on .stack::before{transition-duration:130ms!important;}
+/* Prevent audio pulses from entering an open sheet or a different app tab. */
+html.ui-obscured .reactive-chord-light,html.ui-obscured .reactive-beat-light{
+ opacity:0!important;will-change:auto!important;
+}
+@media (prefers-reduced-motion:reduce){.reactive-chord-light{transition:none!important;}}
+
+
+/* Isolate the kick-reactive HALF-DEFINED halo in its own compositor layer.
+   Do not update CSS variables on #stack: that would invalidate its five album
+   descendants on each audio frame and cause exactly the swipe lag we want to avoid. */
+.stack::before{display:none!important;}
+.kick-halo{
+ position:absolute;z-index:3;pointer-events:none;top:17.8%;left:11.5%;
+ width:77%;aspect-ratio:1;opacity:.78;transform:translate3d(0,0,0) scale(1.04);
+ transition:opacity 85ms linear,transform 85ms linear;
+}
+.kick-halo::before{content:"";position:absolute;inset:-26% -25% -24%;border-radius:43%;
+ background:radial-gradient(ellipse 47% 49% at 35% 47%,var(--aura-a,#e6ac91bb),transparent 100%),
+ radial-gradient(ellipse 48% 51% at 69% 60%,var(--aura-b,#b3a7d1bb),transparent 100%),
+ radial-gradient(ellipse 43% 40% at 50% 51%,#f0d6b55a,transparent 95%);
+}
+html.reactive-glow-on .kick-halo{will-change:opacity,transform;}
+html.lite-motion .kick-halo{transition-duration:130ms;}
+
+@media (prefers-reduced-motion:reduce){.kick-halo{transition:none!important;}}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
 <div class="reactive-beat-light" id="beatAura" aria-hidden="true"></div>
+<div class="reactive-chord-light" id="chordAura" aria-hidden="true"></div>
+<div class="kick-halo" id="kickHalo" aria-hidden="true"></div>
 <header class="header"><div class="eyebrow"><img class="brand-mark" src="brand_monochrome.png" alt=""/>СЕЙЧАС ИГРАЕТ</div><div class="topline"><button class="switcher" id="device">Очередь&nbsp; · &nbsp;Устройство</button><button class="queue-button" id="queueOpen" aria-label="Открыть очередь"><i></i><i></i><i></i></button></div></header>
 <div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"></div>
 <div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>

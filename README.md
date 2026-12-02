@@ -1,20 +1,26 @@
-# The Gathering 0.20.0 Beta
+# The Gathering 0.21.0 Beta
 
-Android project for GitHub Actions (source ZIP, not the APK).
+Android project sources for GitHub Actions (ZIP is **not** an APK).
 
 ## Update
-1. Extract the archive and upload its **contents** to the root of your GitHub repository, including `app`, `.github`, and all Gradle files.
-2. Commit changes. Check `app/build.gradle.kts` has `versionCode = 20` and `versionName = "0.20.0-beta1"`.
-3. In Actions, open the latest successful run, download `TheGathering-v0.20-beta1-APK`, extract the artifact ZIP, and install `app-debug.apk`.
+1. Extract the ZIP and upload the **contents** to your GitHub repo root, including `.github`, `app`, `build.gradle.kts` and `settings.gradle.kts`.
+2. Commit changes. Verify `app/build.gradle.kts` has `versionCode = 21`, `versionName = "0.21.0-beta1"`, and root `build.gradle.kts` still declares Android plugin 8.13.2.
+3. Actions -> newest successful **Build The Gathering APK** run -> Artifacts -> `TheGathering-v0.21-beta1-APK` -> unzip -> `app-debug.apk`.
 
-## Test on Android
-- Play 10 minutes with audio-reactive lighting **off**, then 10 minutes **on**, under the same conditions. Compare temperature, smoothness and battery draw.
-- In Settings, enable **Экономия энергии** to check if GPU effects are the main cause of heat. Use that mode on weaker devices.
-- When the music is quiet, the supplemental light should fade; on loud peaks it should flash and grow noticeably. Actual movement depends on RMS/peak dynamics and device Visualizer support.
-- Play/Pause should remain visible over either timeline.
-- Recheck rapid cover swipes, shuffle on 1500 tracks and background audio.
-- On compatible Android versions, the audio visualizer requires the system audio-capture permission. The feature is opt-in and does not create an audio recording.
-- If the phone is genuinely hot, stop the test rather than leaving the beta running.
+## Что нового
+- Три независимых реакции на музыку: басовые удары двигают **прежнюю подсветку с более чёткими краями**, атаки гитар/средних частот усиливают **второй цвет**, а общая громкость и пики управляют **мягким светом**.
+- Два подходящих оттенка берутся с обложки текущей композиции. Когда цвета слишком похожи, второй вычисляется из основного.
+- На повторные удары во время громкого припева подсветка реагирует отдельно, а не просто становится постоянно яркой.
+- Полноценный частотный анализ включается только по явной настройке «Подсветка в ритм музыки»; при закрытом экране плеера и паузе анализ останавливается.
+- Эффекты рендерятся `transform`/`opacity` уже созданных слоёв, основной острокраевой ореол вынесен из DOM-стопки обложек, чтобы снизить работу WebView.
 
-**Build/runtime caution:** This environment has no Android SDK, so the APK has not been compiled or run on a phone here.
-See `CHANGELOG-0.20.md` for implementation details.
+## Как проверить на Android
+1. На экране плеера включить в **Настройках -> Подсветка в ритм музыки**. Разрешение на аудиосеанс запрашивается системой как доступ к аудио/микрофону, хотя запись файлов не ведётся.
+2. Проверить трек с чёткой бочкой: **основная подсветка за обложкой должна заметно расширяться на ударах и сжиматься между ними**.
+3. Проверить резкие гитарные риффы: второй цвет должен давать отдельные акценты. В громком припеве широкий свет может быть сильнее, но отдельные импульсы сохраняются.
+4. Во время горизонтальных свайпов проверить плавность. Переключение обложек не должно зависеть от частоты аудиоанализа.
+5. Сравнить 10 минут с выключенной и включённой подсветкой при одинаковой яркости экрана и громкости. Если телефон заметно греется, прекратить тест и включить «Экономия энергии».
+
+Браузерные и JS проверки выполнены. **APK в этой среде не собиралась и на Android не запускалась**, поэтому реальная частотная реакция и нагрев ещё требуют подтверждения.
+
+See `CHANGELOG-0.21.md` for details.

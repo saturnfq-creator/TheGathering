@@ -1,0 +1,13 @@
+const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');
+const root=path.join(__dirname,'..');
+const service=fs.readFileSync(path.join(root,'app/src/main/java/com/thegathering/player/PlaybackService.kt'),'utf8');
+const activity=fs.readFileSync(path.join(root,'app/src/main/java/com/thegathering/player/MainActivity.kt'),'utf8');
+const js=fs.readFileSync(path.join(root,'app/src/main/assets/app.js'),'utf8');
+assert(service.includes('meter.getFft(fft)'),'frequency spectrum captured');
+assert(service.includes('Visualizer.getCaptureSizeRange()'),'valid capture size');
+assert(service.includes('spectrumBytes = ByteArray(size)'),'buffer reused');
+assert(service.includes('band(45f,185f)')&&service.includes('band(185f,1800f)'),'independent band estimates');
+assert(activity.includes('window.nativeAudioSpectrum('),'only four values shipped to UI');
+assert(activity.includes('foreground && reactiveRequested && reactiveMeterVisible'),'offscreen gating');
+assert(js.includes('secondaryAccentColor(')&&js.includes('kick=clamp01(b+.13*m)'),'color-based low end');
+console.log('PASS 0.21 FFT native contract + UI bands');

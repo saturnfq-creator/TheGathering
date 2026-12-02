@@ -4,6 +4,8 @@ import android.media.audiofx.Visualizer
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import kotlin.math.ln
+import kotlin.math.sqrt
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.AudioAttributes
@@ -25,18 +27,23 @@ class PlaybackService : MediaSessionService() {
             } }
         }
         fun currentSessionId(): Int = running?.player?.audioSessionId ?: 0
-        /** Returns -1 if unavailable; a non-negative audio level otherwise. */
-        fun readLevel(): Float = running?.sampleLevel() ?: -1f
+        /** One small FFT snapshot; no raw audio crosses the WebView boundary. */
+        fun readSpectrum(): SpectrumFrame? = running?.sampleSpectrum()
     }
+    data class SpectrumFrame(val level: Float, val bass: Float, val mids: Float, val highs: Float)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var meterRequested = false
     private var meterSession = -1
     private var levelMeter: Visualizer? = null
     private val levelMeasurement = Visualizer.MeasurementPeakRms()
+    private var spectrumBytes = ByteArray(0)
+    private var spectrumBinHz = 0f
     private fun releaseLevelMeter() {
         try { levelMeter?.enabled = false } catch (_: Exception) {}
         try { levelMeter?.release() } catch (_: Exception) {}
         levelMeter = null
+        spectrumBytes = ByteArray(0)
+        spectrumBinHz = 0f
         meterSession = -1
     }
     private fun refreshLevelMeter() {
@@ -46,28 +53,63 @@ class PlaybackService : MediaSessionService() {
         releaseLevelMeter()
         try {
             val meter = Visualizer(sessionId)
-            meter.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS)
-            meter.enabled = true
-            levelMeter = meter
-            meterSession = sessionId
+            try {
+                // <=1024 bytes -> ~43 Hz/bin at 44.1 kHz; adequate for kick,
+                // rhythm-guitar and high-frequency transients. Reuse this buffer.
+                val range = Visualizer.getCaptureSizeRange()
+                val size = minOf(1024, range[1])
+                meter.setCaptureSize(size)
+                meter.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS)
+                spectrumBytes = ByteArray(size)
+                spectrumBinHz = meter.samplingRate / 1000f / size
+                meter.enabled = true
+                levelMeter = meter
+                meterSession = sessionId
+            } catch (error: Exception) {
+                meter.release()
+                throw error
+            }
         } catch (error: Exception) {
             Log.w("TheGathering", "Audio visualizer not available", error)
             releaseLevelMeter()
         }
     }
-    private fun sampleLevel(): Float {
-        if(!meterRequested || player?.isPlaying != true) return -1f
-        val meter = levelMeter ?: return -1f
+    /** Returns spectral energy by band alongside RMS/peak loudness.
+     * FFT bins: k*Fs/N; real & imaginary components at 2*k,2*k+1.
+     * Sampled at <=18 Hz, only when player screen is visible and music plays.
+     * No sample buffers are copied to JavaScript or retained as recordings.
+     */
+    private fun sampleSpectrum(): SpectrumFrame? {
+        if (!meterRequested || player?.isPlaying != true) return null
+        val meter = levelMeter ?: return null
+        val fft = spectrumBytes
+        if (fft.size < 128 || spectrumBinHz <= 0f) return null
         return try {
-            if(meter.getMeasurementPeakRms(levelMeasurement) != Visualizer.SUCCESS) -1f
-            else {
-                val rmsDb = levelMeasurement.mRms / 100f
-                val peakDb = levelMeasurement.mPeak / 100f
-                val rms = ((rmsDb + 52f) / 49f).coerceIn(0f, 1f)
-                val peak = ((peakDb + 42f) / 42f).coerceIn(0f, 1f)
-                (rms * .78f + peak * .22f).coerceIn(0f, 1f)
+            if (meter.getFft(fft) != Visualizer.SUCCESS ||
+                meter.getMeasurementPeakRms(levelMeasurement) != Visualizer.SUCCESS) return null
+            val rmsDb = levelMeasurement.mRms / 100f
+            val peakDb = levelMeasurement.mPeak / 100f
+            val rms = ((rmsDb + 52f) / 49f).coerceIn(0f, 1f)
+            val peak = ((peakDb + 42f) / 42f).coerceIn(0f, 1f)
+            val level = (rms * .78f + peak * .22f).coerceIn(0f, 1f)
+            fun band(fromHz: Float, toHz: Float): Float {
+                val last = fft.size / 2 - 1
+                val lo = (fromHz / spectrumBinHz).toInt().coerceIn(1,last)
+                val hi = (toHz / spectrumBinHz).toInt().coerceIn(lo,last)
+                var power = 0.0
+                var count = 0
+                for (k in lo..hi) {
+                    val real = fft[2*k].toInt().toDouble()
+                    val imaginary = fft[2*k+1].toInt().toDouble()
+                    power += real*real + imaginary*imaginary
+                    count++
+                }
+                // Log compression prevents loud masters from pinning the light.
+                return (ln(1.0 + sqrt(power / count)) / ln(161.0))
+                    .toFloat().coerceIn(0f, 1f)
             }
-        } catch (_: Exception) { -1f }
+            SpectrumFrame(level, band(45f,185f), band(185f,1800f), band(1800f,7800f))
+        } catch (_: Exception) { null }
     }
 
     private var session: MediaSession? = null
