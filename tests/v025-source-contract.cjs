@@ -1,0 +1,15 @@
+const fs=require('fs');const assert=require('assert');
+const html=fs.readFileSync('app/src/main/assets/index.html','utf8');
+const app=fs.readFileSync('app/src/main/assets/app.js','utf8');
+const gradle=fs.readFileSync('app/build.gradle.kts','utf8');
+assert(html.includes('id="liquidField"'));
+for(let i=0;i<3;i++)assert(html.includes('id="liquidCurve'+String.fromCharCode(65+i)+'"'));
+assert(html.includes('id="deckHome"'));
+assert(app.includes('window.nativeAudioSpectrum'));
+assert(app.includes('function liquidCurvePose'));
+assert(app.includes('function jumpDeckHome'));
+assert(html.includes('history-old-back{opacity:1!important;transition:opacity 280ms'));
+assert(app.includes('stale.remove()'));
+assert(!app.includes('lightPaint.edgeEnergy'));
+assert(gradle.includes('versionCode = 25')&&gradle.includes('0.25.0-beta1'));
+console.log('PASS v0.25 liquid band contract, deck home, ghost cleanup and version');

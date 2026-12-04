@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.24: rebuilt album-responsive spectral light and flicker-free list transitions
+// The Gathering 0.25: rebuilt album-responsive spectral light and flicker-free list transitions
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -57,31 +57,40 @@ function applyTimelinePreference(){
   updateTimes();
 }
 let reactiveAvailable=false;
-// v0.24: an independent light engine. It does not reuse any earlier beat timers.
-// A slow, programme-level envelope controls the atmosphere; spectral novelty
-// gives the artwork a bounded elastic accent. Both paint ONLY opacity/transform.
+// v0.25: independent slow energy envelope, fast spectral onsets and a
+// low-cost SVG fluid field. Never mutate the album DOM while music plays.
 const beatLight=$('#beatAura');
 const edgeLight=$('#edgeAura');
+const liquidField=$('#liquidField');
+const liquidPaths=[$('#liquidCurveA'),$('#liquidCurveB'),$('#liquidCurveC')];
+const liquidBands=[$('#liquidBandA'),$('#liquidBandB'),$('#liquidBandC')];
+const deckHome=$('#deckHome');
 const clamp01=n=>Math.max(0,Math.min(1,n));
 let meterVisibleSent=null;
-let lightTime=0,lightReady=0,lightFloor=.35,lightTop=.65,lightBody=.35;
+let liquidFrame=0,liquidPaintAt=0,liquidClock=0;
+let reactiveActive=false;
+let sampleTime=0,lightReady=0,lightFloor=.35,lightTop=.65,lightBody=.35;
 let lightEnergy=0,lightBeat=0,lightMid=0;
-let lightBass={previous:0,average:0,noise:.03,last:-100};
-let lightMids={previous:0,average:0,noise:.03,last:-100};
-let lightPaint={energy:-1,beat:-1,mid:-1};
+let shownEnergy=0,shownBeat=0,shownMid=0;
+let lightBass={previous:0,average:0,noise:.025,last:-100};
+let lightMids={previous:0,average:0,noise:.025,last:-100};
 function isPlayerActuallyVisible(){
   return !document.hidden && !$('#libraryPanel')?.classList.contains('open') &&
     $('#settingsPanel')?.hidden !== false && !$('#overlay')?.classList.contains('open') &&
     !$('#libraryConfig')?.classList.contains('open') && !$('#trackMenu')?.classList.contains('open');
 }
+function neutralLiquid(){
+  if(beatLight){beatLight.style.opacity='.23';beatLight.style.transform='translate3d(0,0,0) scale(.96)';}
+  if(edgeLight){edgeLight.style.opacity='.48';edgeLight.style.transform='translate3d(0,0,0) scale(1)';}
+  if(liquidField){liquidField.style.opacity='.68';liquidBands.forEach(b=>b.style.removeProperty('opacity'));}
+}
 function resetReactiveLight(){
-  lightTime=0;lightReady=0;lightFloor=.35;lightTop=.65;lightBody=.35;
+  sampleTime=0;lightReady=0;lightFloor=.35;lightTop=.65;lightBody=.35;
   lightEnergy=0;lightBeat=0;lightMid=0;
-  lightBass={previous:0,average:0,noise:.03,last:-100};
-  lightMids={previous:0,average:0,noise:.03,last:-100};
-  lightPaint={energy:-1,beat:-1,mid:-1};
-  if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.91)';}
-  if(edgeLight){edgeLight.style.opacity='0';edgeLight.style.transform='translate3d(0,0,0) scale(.99)';}
+  shownEnergy=0;shownBeat=0;shownMid=0;
+  lightBass={previous:0,average:0,noise:.025,last:-100};
+  lightMids={previous:0,average:0,noise:.025,last:-100};
+  neutralLiquid();
 }
 function setReactiveVisual(enabled){
   const active=!!enabled && reactiveAvailable && playing && isPlayerActuallyVisible();
@@ -91,7 +100,11 @@ function setReactiveVisual(enabled){
     meterVisibleSent=active;
     native?.setReactiveMeterVisible?.(active);
   }
-  if(!active && lightPaint.energy!==-1)resetReactiveLight();
+  if(active!==reactiveActive){
+    reactiveActive=active;
+    if(active)startLiquidLoop();
+    else{if(liquidFrame)cancelAnimationFrame(liquidFrame);liquidFrame=0;neutralLiquid();}
+  }
 }
 function setReactiveGlow(enabled,fromNative=false){
   reactiveGlow=!!enabled;
@@ -115,72 +128,94 @@ window.nativeReactiveStatus=(available,message)=>{
   }
   setReactiveVisual(reactiveGlow);
 };
-// Spectral novelty rather than arbitrary flash timers. A steady distorted
-// guitar or loud compressor cannot repeatedly retrigger the same attack.
-function detectLightAttack(state,raw,now,dt,minimum,cooldown){
+function liquidAttack(state,raw,now,dt,minimum,cooldown){
   const v=clamp01(Number(raw)||0);
-  if(lightReady<9){state.previous=v;state.average+=(v-state.average)*.3;return 0;}
+  if(lightReady<5){state.previous=v;state.average+=(v-state.average)*.30;return 0;}
   const rise=Math.max(0,v-state.previous);
-  state.average+=(v-state.average)*(1-Math.exp(-dt/(v<state.average?.30:1.55)));
-  state.noise+=(Math.abs(v-state.previous)-state.noise)*.07;
+  state.average+=(v-state.average)*(1-Math.exp(-dt/(v>state.average?.65:1.75)));
+  state.noise+=(Math.abs(v-state.previous)-state.noise)*.05;
   state.previous=v;
-  const significant=Math.max(minimum,state.noise*1.25);
-  if(rise<=significant || now-state.last<cooldown || v<state.average+.065)return 0;
+  const threshold=Math.max(minimum,state.noise*1.25);
+  if(now-state.last<cooldown || rise<threshold || v<state.average+.035)return 0;
   state.last=now;
-  return clamp01((rise-significant)*5.0 + (v-state.average-.065)*1.5);
+  return clamp01((rise-threshold)*4.8 + (v-state.average-.035)*2.1);
 }
-// Samples arrive at ~8-14 Hz from the Android FFT/RMS analyser, only on the
-// visible playing screen. No DOM creation, no canvas or SVG filter per sample.
 window.nativeAudioSpectrum=(level,bass,mids,highs)=>{
   if(!reactiveGlow || !reactiveAvailable || !playing || !isPlayerActuallyVisible())return;
   const now=performance.now()/1000;
-  const dt=lightTime?Math.max(.035,Math.min(.24,now-lightTime)):.075;
-  lightTime=now;
+  const dt=sampleTime?Math.max(.035,Math.min(.25,now-sampleTime)):.075;
+  sampleTime=now;
   const value=clamp01(Number(level)||0);
-  if(lightReady<9){
+  if(lightReady<7){
     lightReady++;
-    lightFloor+=(value-lightFloor)*.35;
-    lightTop+=(value-lightTop)*.35;
-    lightBody+=(value-lightBody)*.35;
+    lightFloor+=(value-lightFloor)*.25;
+    lightTop+=(value-lightTop)*.25;
+    lightBody+=(value-lightBody)*.30;
   }else{
-    // Quiet reference recovers quickly in a break but does not follow a chorus.
-    lightFloor+=(value-lightFloor)*(1-Math.exp(-dt/(value<lightFloor?1.5:18)));
-    lightTop+=(value-lightTop)*(1-Math.exp(-dt/(value>lightTop?.55:10)));
-    lightBody+=(value-lightBody)*(1-Math.exp(-dt/(value>lightBody?.72:1.45)));
+    lightFloor+=(value-lightFloor)*(1-Math.exp(-dt/(value<lightFloor?2.4:20)));
+    lightTop+=(value-lightTop)*(1-Math.exp(-dt/(value>lightTop?.65:12)));
+    lightBody+=(value-lightBody)*(1-Math.exp(-dt/(value>lightBody?.55:1.30)));
   }
-  const bassAttack=detectLightAttack(lightBass,bass,now,dt,.032,.27);
-  const midAttack=detectLightAttack(lightMids,mids,now,dt,.055,.34);
-  // Attack quickly, relax with an elastic tail. Hits remain visibly distinct.
-  lightBeat=Math.max(bassAttack,lightBeat*Math.exp(-dt/.29));
-  lightMid=Math.max(midAttack,lightMid*Math.exp(-dt/.33));
-  // Compare recent musical intensity with the song's own quiet baseline.
-  // The range floor is intentional: loud, compressed material must not pin 1.
-  const dynamic=Math.max(.12,lightTop-lightFloor);
-  const relative=clamp01((lightBody-lightFloor-.018)/dynamic);
-  const sustained=clamp01((lightBody-.31)*1.45);
-  const target=clamp01(relative*.66+sustained*.50);
-  const smoothTau=target>lightEnergy?.76:1.65;
-  lightEnergy+=(target-lightEnergy)*(1-Math.exp(-dt/smoothTau));
-  const muted=!!$('#stack')?.matches('.gesture-active,.is-sliding,.deck-mode,.depth-drag');
-  const energy=muted?lightEnergy*.48:lightEnergy;
-  const beat=muted?lightBeat*.30:lightBeat;
-  const mid=muted?lightMid*.35:lightMid;
-  // Each CSS gradient is painted once per palette; on music samples only the
-  // already-composited layer's transform and alpha are changed.
-  if(beatLight && (Math.abs(energy-lightPaint.energy)>.012 || Math.abs(mid-lightPaint.mid)>.05)){
-    beatLight.style.opacity=(lowPowerDevice ? .08+.47*energy : .10+.76*energy+.08*mid).toFixed(3);
-    const scale=.90+energy*(lowPowerDevice?.18:.30)+mid*.036;
-    beatLight.style.transform=`translate3d(${(mid*1.5).toFixed(2)}%,0,0) scale(${scale.toFixed(3)})`;
-    lightPaint.energy=energy;lightPaint.mid=mid;
-  }
-  if(edgeLight && (Math.abs(beat-lightPaint.beat)>.035 || Math.abs(energy-lightPaint.edgeEnergy||0)>.045)){
-    const level=.17+energy*.32+beat*(lowPowerDevice?.27:.46);
-    edgeLight.style.opacity=Math.min(.91,level).toFixed(3);
-    const scale=1+energy*.055+beat*(lowPowerDevice?.085:.155);
-    edgeLight.style.transform=`translate3d(0,0,0) scale(${scale.toFixed(3)})`;
-    lightPaint.beat=beat;lightPaint.edgeEnergy=energy;
-  }
+  const bassAttack=liquidAttack(lightBass,bass,now,dt,.034,.23);
+  const midAttack=liquidAttack(lightMids,mids,now,dt,.051,.23);
+  // Hold a real attack briefly, then release smoothly. Not a toggle.
+  lightBeat=Math.max(bassAttack,lightBeat*Math.exp(-dt/.34));
+  lightMid=Math.max(midAttack,lightMid*Math.exp(-dt/.37));
+  // Longer-level dynamics illuminate choruses, without pinning loud masters.
+  const dynamic=Math.max(.15,lightTop-lightFloor);
+  const relative=clamp01((lightBody-lightFloor+.022)/dynamic);
+  const sustained=clamp01((lightBody-.27)*2.0);
+  const target=clamp01(relative*.61+sustained*.57);
+  lightEnergy+=(target-lightEnergy)*(1-Math.exp(-dt/(target>lightEnergy?.62:1.3)));
 };
+function liquidCurvePose(t,beat,mid,energy){
+  const swing=22*Math.sin(t*.62)+15*Math.sin(t*.29+1.4);
+  const swell=30*beat+12*energy;
+  const side=18*Math.sin(t*.45+.9)+24*mid;
+  return [
+    `M -75 30 C ${(62+swing+swell).toFixed(1)} 113, ${(-48-side).toFixed(1)} 231, ${(18+swell).toFixed(1)} 299 S ${(55+side).toFixed(1)} 455, ${(-8+swing).toFixed(1)} 575 S ${(22+swell).toFixed(1)} 679,-55 778`,
+    `M 422 -40 C ${(310-side-swell).toFixed(1)} 82, ${(426+side).toFixed(1)} 192, ${(346-swell).toFixed(1)} 283 S ${(403-swing).toFixed(1)} 410, ${(337-side).toFixed(1)} 512 S ${(305+swell).toFixed(1)} 671,424 778`,
+    `M -44 ${(560+18*Math.sin(t*.41)).toFixed(1)} C ${(104+25*beat).toFixed(1)} ${(494-26*mid).toFixed(1)}, ${(157-swing).toFixed(1)} ${(645-30*beat).toFixed(1)}, ${(270+side).toFixed(1)} ${(570+18*mid).toFixed(1)} S 344 ${(546-30*beat).toFixed(1)},410 490`
+  ];
+}
+function paintLiquidFrame(time){
+  liquidFrame=0;
+  if(!reactiveActive || !liquidField || document.hidden)return;
+  const fps=lowPowerDevice?8:18;
+  if(time-liquidPaintAt < 1000/fps){liquidFrame=requestAnimationFrame(paintLiquidFrame);return;}
+  const dt=liquidPaintAt?Math.min(.09,(time-liquidPaintAt)/1000):.05;
+  liquidPaintAt=time;
+  liquidClock+=dt;
+  const smooth=(current,target,tau)=>current+(target-current)*(1-Math.exp(-dt/tau));
+  shownEnergy=smooth(shownEnergy,lightEnergy,.35);
+  shownBeat=smooth(shownBeat,lightBeat,.105);
+  shownMid=smooth(shownMid,lightMid,.14);
+  const motionMuted=!!$('#stack')?.matches('.gesture-active,.is-sliding,.depth-drag');
+  const energy=motionMuted?shownEnergy*.53:shownEnergy;
+  const beat=motionMuted?shownBeat*.35:shownBeat;
+  const mid=motionMuted?shownMid*.35:shownMid;
+  const paths=liquidCurvePose(liquidClock,beat,mid,energy);
+  liquidPaths.forEach((p,i)=>{if(p)p.setAttribute('d',paths[i]);});
+  // Volume sustains vivid colour. The actual wave amplitudes follow onsets.
+  liquidField.style.opacity=(.65+energy*.32).toFixed(3);
+  liquidBands[0].style.opacity=(.74+Math.min(.26,energy*.13+beat*.31)).toFixed(3);
+  liquidBands[1].style.opacity=(.70+Math.min(.30,energy*.10+mid*.38)).toFixed(3);
+  liquidBands[2].style.opacity=(.43+energy*.21+mid*.13).toFixed(3);
+  if(beatLight){
+    beatLight.style.opacity=(.25+energy*(lowPowerDevice?.46:.68)).toFixed(3);
+    beatLight.style.transform=`translate3d(0,0,0) scale(${(.93+energy*.34+beat*.065).toFixed(3)})`;
+  }
+  if(edgeLight){
+    edgeLight.style.opacity=(.46+energy*.19+beat*.26).toFixed(3);
+    edgeLight.style.transform=`translate3d(0,0,0) scale(${(1+energy*.05+beat*.17).toFixed(3)})`;
+  }
+  liquidFrame=requestAnimationFrame(paintLiquidFrame);
+}
+function startLiquidLoop(){
+  if(liquidFrame)return;
+  liquidPaintAt=0;
+  liquidFrame=requestAnimationFrame(paintLiquidFrame);
+}
 // Browser smoke tests can inject amplitude without pretending to recognise
 // bass/drums. Real Android playback always supplies the independent FFT bands.
 window.nativeAudioLevel=level=>window.nativeAudioSpectrum(level,level,level,level);
@@ -453,6 +488,28 @@ function vividAlbumColor(hex){
   };
   return '#'+[f(0),f(8),f(4)].map(n=>n.toString(16).padStart(2,'0')).join('');
 }
+// Liquid bands need sufficient chroma to read against the dark player.
+// Keep the cover's first hue; when two sampled hues are near-identical,
+// choose a neighbouring accent rather than drawing beige-on-beige streaks.
+function liquidAccentPair(a,b){
+  function read(h){
+    const rgb=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+    const max=Math.max(...rgb),min=Math.min(...rgb),d=max-min;
+    let hue=0;if(d){const ix=rgb.indexOf(max);
+      hue=ix===0?((rgb[1]-rgb[2])/d)%6:ix===1?((rgb[2]-rgb[0])/d)+2:((rgb[0]-rgb[1])/d)+4;
+      hue=(hue*60+360)%360;
+    }return hue;
+  }
+  function color(hue){const sat=.79,light=.61,a=sat*Math.min(light,1-light);
+    const part=n=>{const k=(n+hue/30)%12;
+      return Math.round(255*(light-a*Math.max(-1,Math.min(k-3,9-k,1))));};
+    return '#'+[part(0),part(8),part(4)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  const h1=read(a),h2=read(b);
+  const diff=Math.abs(((h2-h1+540)%360)-180);
+  const chosen=diff<50?(h1+105)%360:h2;
+  return [color(h1),color(chosen)];
+}
 let ambientFront=0;
 let ambientColors='';
 function paintAmbientLight(colors){
@@ -473,9 +530,16 @@ function paintAmbientLight(colors){
   next.style.setProperty('--ambient-two',b+'be');
   next.style.setProperty('--liquid-one',a);
   next.style.setProperty('--liquid-two',b);
+  // Two colours belong to the actually playing cover. They are never
+  // reassigned by vertical preview cards, which avoids palette flashing.
+  const [inkOne,inkTwo]=liquidAccentPair(a,b);
+  liquidField?.style.setProperty('--liquid-primary',inkOne);
+  liquidField?.style.setProperty('--liquid-secondary',inkTwo);
+  edgeLight?.style.setProperty('--halo-one',inkOne);
+  edgeLight?.style.setProperty('--halo-two',inkTwo);
   // Only change gradient paint when the ACTUAL playing track changes.
   if(beatLight){beatLight.style.setProperty('--beat-one',a+'f5');beatLight.style.setProperty('--beat-two',b+'ec');}
-  if(edgeLight){edgeLight.style.setProperty('--halo-one',a+'fa');edgeLight.style.setProperty('--halo-two',b+'f0');}
+  if(edgeLight){edgeLight.style.setProperty('--halo-one',inkOne);edgeLight.style.setProperty('--halo-two',inkTwo);}
   next.classList.add('visible');
   layers[ambientFront]?.classList.remove('visible');
   ambientFront=inactive;
@@ -529,6 +593,17 @@ function projectedDeckDepth(g){
   const advance=Math.max(-MAX_UP_ADVANCE,Math.min(MAX_DOWN_ADVANCE,projected-g.startDepth+impulse));
   return clampDeckDepth(Math.round(g.startDepth+advance));
 }
+function updateDeckHome(){
+  // The return arrow is only a browsing affordance. It never switches audio.
+  if(deckHome)deckHome.hidden=!deckMode || deckPaintDepth<.55;
+}
+function jumpDeckHome(){
+  if(!deckMode)return;
+  stopDeckMotion();
+  animateDeckTo(0);
+}
+deckHome?.addEventListener('pointerdown',e=>e.stopPropagation());
+deckHome?.addEventListener('click',jumpDeckHome);
 function stopDeckMotion(){
   if(deckMotionFrame){cancelAnimationFrame(deckMotionFrame);deckMotionFrame=0;}
   deckTransitioning=false;
@@ -606,6 +681,21 @@ function transitionHistoryBack(){
   }
   stackCards={front:old.prev,back1:backs[1],back2:backs[2],
     back3:backs[3],back4:backs[4],prev:null};
+  // The old backs had opacity:1!important; animation keyframes cannot
+  // beat that cascade priority. Transition the entire old card to 0 and
+  // remove it as soon as that per-card transition completes. A bounded
+  // fallback covers transitioncancel/background throttling in WebView.
+  const staleBacks=['back1','back2','back3','back4'].map(k=>old[k]);
+  for(const stale of staleBacks){
+    if(!stale)return;
+    const dispose=e=>{if(e?.target!==stale || e?.propertyName!=='opacity')return;
+      stale.removeEventListener('transitionend',dispose);stale.remove();};
+    stale.addEventListener('transitionend',dispose);
+    setTimeout(()=>{stale.removeEventListener('transitionend',dispose);stale.remove();},640);
+  }
+  // The old hero is entirely outside the viewport after the handoff.
+  // Delete its compositor layer early rather than leave a phantom until 1050ms.
+  setTimeout(()=>old.front.remove(),500);
   const expected=stackCards.front;
   // The hero cover settles first. Then reveal the restored queue 1->4,
   // with a short stagger; only four artwork layers are animated.
@@ -660,6 +750,7 @@ function leaveDeckMode(){
   deckMode=false;
   deckDepth=0;deckPaintDepth=0;
   deckCards.clear();
+  updateDeckHome();
   clearDeckTitles();
   $('#stack').classList.remove('deck-mode','depth-drag','deck-handoff');
 }
@@ -681,6 +772,7 @@ function restorePlayingCover(){
   for(const [offset,card] of deckCards){if(offset>4)card.remove();}
   if(!prev.isConnected)stack.appendChild(prev);
   deckMode=false;deckDepth=0;deckPaintDepth=0;
+  updateDeckHome();
   clearDeckTitles(true);
   stack.classList.remove('deck-mode','depth-drag','is-sliding','preview-prev','gesture-active','gesture-settling');
   for(let i=4;i>=0;i--)setCardRole(cards[i],i===0?'front':'back'+i);
@@ -745,6 +837,7 @@ function paintDeck(depth,isDragging){
   if(!deckMode)return;
   depth=clampDeckDepth(depth);
   deckPaintDepth=depth;
+  updateDeckHome();
   const stack=$('#stack');
   // Never measure the stack during a moving gesture. Measuring between style
   // writes forced an Android WebView synchronous layout on some frames.
