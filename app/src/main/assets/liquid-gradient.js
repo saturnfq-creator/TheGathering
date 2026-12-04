@@ -118,7 +118,7 @@
   }
   class LiquidGradient {
     constructor(screen){
-      this.tuning={bass:1,mid:1,pulse:1,attack:1,decay:1,motion:1,brightness:1};
+      this.tuning={bass:1,mid:1,drums:1,pulse:1,attack:1,decay:1,motion:1,brightness:1};
       this.screen=screen;this.canvas=document.createElement('canvas');
       this.canvas.id='liquidGradient';this.canvas.setAttribute('aria-hidden','true');
       this.canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:block;';
@@ -131,7 +131,7 @@
       this.prevBass=0;this.prevMid=0;this.lastBeat=0;this.lastMid=0;
       // Small, allocation-free-per-frame rhythmic event queues. Smooth wave
       // shapes are calculated only at the capped render frame rate.
-      this.beatEvents=[];this.midEvents=[];
+      this.beatEvents=[];this.midEvents=[];this.drumEvents=[];this.prevHigh=0;this.highAverage=.12;this.lastDrum=0;
       this.palette=derivedPalette('#a48ca5','#918e78');this.targetPalette=this.palette;
       this.frameCallback=this.draw.bind(this);
       try{
@@ -170,7 +170,7 @@
       this.lowAverage=.16;this.midAverage=.14;this.loudSlow=.2;
       this.prevBass=0;this.prevMid=0;this.lastInput=0;
       this.lastBeat=0;this.lastMid=0;
-      this.beatEvents.length=0;this.midEvents.length=0;
+      this.beatEvents.length=0;this.midEvents.length=0;this.drumEvents.length=0;this.prevHigh=0;this.highAverage=.12;this.lastDrum=0;
     }
     setPalette(colors){
       const a=colors?.[0],b=colors?.[1];
@@ -202,7 +202,7 @@
     setTuning(values){
       for(const key of Object.keys(this.tuning)){
         const v=Number(values[key]);
-        if(Number.isFinite(v))this.tuning[key]=clamp(v,.25,2);
+        if(Number.isFinite(v))this.tuning[key]=clamp(v,key==='drums'?0:.25,2);
       }
       this.canvas.style.opacity=String(Math.min(1,this.tuning.brightness));
       this.canvas.style.filter=this.tuning.brightness>1?`brightness(${this.tuning.brightness})`:"none";
@@ -235,7 +235,15 @@
         this.midEvents.push({at:now,strength:clamp(.18+(midRise-.075)*1.55,.18,.65)});
         if(this.midEvents.length>5)this.midEvents.shift();
       }
-      this.prevBass=lo;this.prevMid=mi;
+      const hi=clamp(+highs||0),highRise=Math.max(0,hi-this.prevHigh);
+      const sensitivity=this.tuning.drums;
+      if(sensitivity>0 && hi>this.highAverage+.09/sensitivity && highRise>.10/sensitivity && now-this.lastDrum>.16){
+        this.lastDrum=now;
+        this.drumEvents.push({at:now,strength:clamp(highRise*1.3,.12,.65)});
+        if(this.drumEvents.length>5)this.drumEvents.shift();
+      }
+      this.highAverage+=(hi-this.highAverage)*(1-Math.exp(-dt/.85));
+      this.prevHigh=hi;this.prevBass=lo;this.prevMid=mi;
     }
     stop(){if(this.frame)cancelAnimationFrame(this.frame);this.frame=0;this.running=false;}
     start(){if(!this.ready||this.running)return;this.running=true;this.frame=requestAnimationFrame(this.frameCallback);}
@@ -260,7 +268,7 @@
         // Evaluate continuous rhythmic pulse curves at *render* time, not
         // only at the 8-14 Hz Android sample rate. No abrupt bass/mid jumps.
         const kickWave=evaluatePulses(this.beatEvents,at,.11*this.tuning.attack,.41*this.tuning.decay);
-        const chordWave=evaluatePulses(this.midEvents,at,.16*this.tuning.attack,.51*this.tuning.decay);
+        const chordWave=clamp(evaluatePulses(this.midEvents,at,.16*this.tuning.attack,.51*this.tuning.decay)+evaluatePulses(this.drumEvents,at,.085*this.tuning.attack,.29*this.tuning.decay)*this.tuning.drums*.55);
         // Even irregular Android capture times must produce a gentle visual
         // velocity. The second pole is frame-rate independent and avoids a
         // one-frame flare when an onset arrives between two render frames.

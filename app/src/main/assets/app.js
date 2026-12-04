@@ -4,6 +4,7 @@
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
 const $ = selector => document.querySelector(selector);
+const deckReturn=$('#deckReturn');
 const native = window.AndroidBridge || null;
 const audio = $('#audio');
 const DEFAULT_COLORS = ['#a48ca5', '#918e78'];
@@ -667,6 +668,7 @@ function leaveDeckMode(){
   if(deckHorizontalTimer){clearTimeout(deckHorizontalTimer);deckHorizontalTimer=0;}
   stopDeckMotion();
   deckMode=false;
+  $('#deckReturn').hidden=true;
   deckDepth=0;deckPaintDepth=0;
   deckCards.clear();
   clearDeckTitles();
@@ -689,7 +691,7 @@ function restorePlayingCover(){
   const prev=oldPrev?.dataset.id===String(prevId)?oldPrev:makeStackCard(prevId,'prev-card');
   for(const [offset,card] of deckCards){if(offset>4)card.remove();}
   if(!prev.isConnected)stack.appendChild(prev);
-  deckMode=false;deckDepth=0;deckPaintDepth=0;
+  deckMode=false;$('#deckReturn').hidden=true;deckDepth=0;deckPaintDepth=0;
   clearDeckTitles(true);
   stack.classList.remove('deck-mode','depth-drag','is-sliding','preview-prev','gesture-active','gesture-settling');
   for(let i=4;i>=0;i--)setCardRole(cards[i],i===0?'front':'back'+i);
@@ -714,7 +716,7 @@ function enterDeckMode(){
     card.dataset.offset=String(i);
     deckCards.set(i,card);
   });
-  stack.replaceChildren(edgeLight,...deckCards.values());
+  stack.replaceChildren(edgeLight,...deckCards.values(),$('#deckReturn') || deckReturn);
   stackCards=null;
   deckDepth=0;deckPaintDepth=0;
   // Enter browsing at precisely the normal-player visual state. The title and
@@ -754,6 +756,7 @@ function paintDeck(depth,isDragging){
   if(!deckMode)return;
   depth=clampDeckDepth(depth);
   deckPaintDepth=depth;
+  $('#deckReturn').hidden=depth<.5;
   const stack=$('#stack');
   // Never measure the stack during a moving gesture. Measuring between style
   // writes forced an Android WebView synchronous layout on some frames.
@@ -872,7 +875,7 @@ function stackMarkup() {
   if(historyStaggerTimer){clearTimeout(historyStaggerTimer);historyStaggerTimer=0;}
   stack.classList.remove('gesture-active','is-sliding','preview-prev','gesture-settling',
     'history-switching','history-stagger-active');
-  stack.replaceChildren(edgeLight,cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev);
+  stack.replaceChildren(edgeLight,cards.back4,cards.back3,cards.back2,cards.back1,cards.front,cards.prev,deckReturn);
   stackCards=cards;
   paintCoverAura(current);
   updatePlayerChrome();
@@ -1730,6 +1733,8 @@ queueList.addEventListener('touchcancel',()=>{
 
 
 const stack = $('#stack');
+deckReturn.addEventListener('pointerdown',e=>e.stopPropagation());
+deckReturn.addEventListener('click',e=>{e.stopPropagation();if(deckMode)settleDeckDepth(0);});
 let swipe=null;
 let swipeFrame=0;
 function paintCoverGesture(){
@@ -1984,7 +1989,7 @@ function applyHiddenLibraryChange(){
     current='';playing=false;nativeQueueReady=false;
     audio.pause();if(native?.clearVisibleQueue)native.clearVisibleQueue();
     else if(native?.setPlaying)native.setPlaying(false);
-    $('#stack').replaceChildren(edgeLight);
+    $('#stack').replaceChildren(edgeLight,deckReturn);
   }else{
     if(!active.has(previous))current=order[Math.min(previousPos,order.length-1)];
     history=history.filter(id=>active.has(String(id)));
@@ -2537,10 +2542,10 @@ $('#classicTimelineToggle').onclick=()=>{
 };
 $('#trackButtonsToggle').onclick=()=>setTrackButtons(!trackButtonsEnabled);
 $('#reactiveGlowToggle').onclick=()=>setReactiveGlow(!reactiveGlow);
-const rhythmKeys=['bass','mid','pulse','attack','decay','motion','brightness'];
+const rhythmKeys=['bass','mid','drums','pulse','attack','decay','motion','brightness'];
 const rhythmStorage='tg.rhythm.tuning.v1';
 let rhythmTuning=Object.fromEntries(rhythmKeys.map(k=>[k,1]));
-try{const saved=JSON.parse(localStorage.getItem(rhythmStorage)||'{}');for(const k of rhythmKeys){if(Number.isFinite(saved?.[k]))rhythmTuning[k]=Math.max(.25,Math.min(2,saved[k]));}}catch(_){}
+try{const saved=JSON.parse(localStorage.getItem(rhythmStorage)||'{}');for(const k of rhythmKeys){if(Number.isFinite(saved?.[k]))rhythmTuning[k]=Math.max(k==='drums'?0:.25,Math.min(2,saved[k]));}}catch(_){}
 function applyRhythmTuning(){
   liquidLight?.setTuning(rhythmTuning);
   for(const k of rhythmKeys){const v=Math.round(rhythmTuning[k]*100);$('#rhythm-'+k).value=String(v);$('#rhythm-'+k+'-value').textContent=v+'%';}
