@@ -1043,110 +1043,23 @@ html.reactive-glow-on .stack>.reactive-edge-light{will-change:transform,opacity;
  .screen>.reactive-beat-light,.stack>.reactive-edge-light{transition:none!important;}
 }
 
-/* v0.25: liquid ribbon lighting. Two accent colours follow cover artwork;
-   band geometry is driven at <=20 FPS by FFT-derived energy, never CSS blur. */
-.screen>.ambient-layer.visible{opacity:.28!important;}
-.screen>.reactive-beat-light{
-  top:11%!important;height:70%!important;left:-18%!important;width:136%!important;
-  background:radial-gradient(ellipse 52% 46% at 45% 45%,var(--beat-one,#eda0b4f0),transparent 90%),
-             radial-gradient(ellipse 45% 39% at 62% 55%,var(--beat-two,#b99ff0d9),transparent 94%)!important;
-  transition:opacity 310ms ease,transform 550ms cubic-bezier(.15,.83,.3,1)!important;
-}
-.liquid-field{
-  position:absolute;z-index:2;inset:0;width:100%;height:100%;overflow:visible;
-  pointer-events:none;contain:paint;opacity:.84;
-  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 57%,transparent 86%);
-  mask-image:linear-gradient(to bottom,#000 0%,#000 57%,transparent 86%);
-  --liquid-primary:#d49acf;--liquid-secondary:#f4aa76;
-  transition:opacity 360ms ease;
-}
-.liquid-field .liquid-primary{stop-color:var(--liquid-primary)}
-.liquid-field .liquid-secondary{stop-color:var(--liquid-secondary)}
-.liquid-field .liquid-band{opacity:.83;}
-.liquid-field use{fill:none;stroke-linecap:round;stroke-linejoin:round;}
-.liquid-field .liquid-haze{stroke-width:110;opacity:.22;}
-.liquid-field .liquid-body{stroke-width:56;opacity:.51;}
-.liquid-field .liquid-sheen{stroke-width:11;opacity:.87;}
-#liquidBandC{opacity:.52;}
-.stack>.reactive-edge-light{
-  inset:-25% -25% -25%!important;background:none!important;border-radius:0!important;
-  transform-origin:50% 50%;transition:opacity 260ms ease,transform 320ms ease;
-}
-.stack>.reactive-edge-light svg{width:100%;height:100%;display:block;overflow:visible;}
-.stack>.reactive-edge-light path{fill:none;stroke-linecap:round;}
-.stack>.reactive-edge-light .edge-liquid-back{stroke:var(--halo-one,#e7b090);stroke-width:35;opacity:.55;}
-.stack>.reactive-edge-light .edge-liquid-front{stroke:var(--halo-two,#bfa1e0);stroke-width:12;opacity:.82;}
-html.ui-obscured .liquid-field,.screen.library-visible>.liquid-field{visibility:hidden!important;}
-html.lite-motion .liquid-field .liquid-haze{stroke-width:76;opacity:.12;}
-html.lite-motion .liquid-field .liquid-body{stroke-width:38;opacity:.28;}
-html.lite-motion .liquid-field .liquid-sheen{stroke-width:6;opacity:.53;}
-.deck-home{
-  position:absolute;z-index:9;top:15.5%;right:5.5%;width:39px;height:39px;
-  border:1px solid #fff9e854;border-radius:13px;
-  display:grid;place-items:center;background:linear-gradient(145deg,#fff8eb38,#30282cc2);
-  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);
-  box-shadow:inset 0 1px #fff5,0 4px 12px #0005;
-  color:#fff1e0;cursor:pointer;touch-action:manipulation;
-}
-.deck-home svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
-.deck-home[hidden]{display:none!important;}
-.deck-home:active{transform:scale(.94);}
-.screen.library-visible>.deck-home{display:none!important;}
-@media (orientation:landscape) and (max-height:560px){.deck-home{top:14%;right:25%;}}
-/* v0.25: back covers were opacity:1!important; that overrode the old
-   animation's alpha. Explicit state opacity wins and old cards are removed
-   as soon as the paired transition ends, not when a global timer expires. */
-.stack.history-switching .album.history-old-back{opacity:1!important;transition:opacity 280ms ease-out!important;animation:none!important;}
-.stack.history-switching.history-stagger-active .album.history-old-back{
-  opacity:0!important;animation:none!important;
-}
-.stack.history-switching .album.history-old-back>.cover-image{animation:none!important;}
-/* The departing front cannot become visible again when is-sliding is removed. */
-.stack.history-switching .album.leaving-right{opacity:0!important;visibility:hidden!important;}
-@media(prefers-reduced-motion:reduce){.liquid-field{transition:none!important;}.deck-home{backdrop-filter:none!important;}}
-
-/* v0.25 transport controls: icons remain crisp on the glass rail but no longer
-   look like solid white buttons. Classic mode is smaller and shifted right. */
-.play .tg-transport-icon,.play .tg-transport-icon path{
-  opacity:.67!important;
-}
-.play .tg-transport-icon{filter:drop-shadow(0 1px 2px #17100f99)!important;}
-html:not(.modern-timeline) .play{
-  left:16.5%!important;width:clamp(34px,9cqw,42px)!important;
-  height:calc(7% - 1px)!important;
-  top:calc(64.3% + 4px)!important;
-}
-html:not(.modern-timeline) .play .tg-transport-icon{width:75%!important;height:75%!important;}
-@media (max-height:700px) and (orientation:portrait){
-  html:not(.modern-timeline) .play{left:16.5%!important;top:calc(62% + 3px)!important;height:calc(7% - 5px)!important;}
-}
-@media (orientation:landscape) and (max-height:560px){
-  html:not(.modern-timeline) .play{left:9%!important;top:58.3%!important;height:8%!important;}
-}
+/* v0.26: original, direct-WebGL liquid mesh inspired by ShaderSmith Liquid.
+   The shader owns color and deformation; all older CSS light animations
+   are removed when the WebGL context is available. Static CSS remains as
+   a graceful fallback on devices with disabled GPU acceleration. */
+html.liquid-shader-ready .screen>.ambient-layer,
+html.liquid-shader-ready .screen>.reactive-beat-light,
+html.liquid-shader-ready .screen .reactive-edge-light{opacity:0!important;display:none!important;animation:none!important;}
+html.liquid-shader-ready .screen>.ambient-layer.visible{opacity:0!important;}
+html.liquid-shader-ready .stack::before{opacity:0!important;display:none!important;animation:none!important;}
+html.liquid-shader-ready #liquidGradient{display:block;position:absolute;inset:0;pointer-events:none;z-index:0;}
+html.liquid-shader-ready .screen{background:#16121c!important;}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
 <div class="reactive-beat-light" id="beatAura" aria-hidden="true"></div>
-<!-- Three compact SVG ribbons, not a fullscreen filter or bitmap slideshow. -->
-<svg class="liquid-field" id="liquidField" viewBox="0 0 360 740" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
- <defs>
-  <linearGradient id="liquidA" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
-   <stop offset="0" class="liquid-primary"/><stop offset=".40" class="liquid-secondary"/><stop offset=".72" class="liquid-primary"/><stop offset="1" class="liquid-secondary"/>
-  </linearGradient>
-  <linearGradient id="liquidB" x1="1" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
-   <stop offset="0" class="liquid-secondary"/><stop offset=".45" class="liquid-primary"/><stop offset="1" class="liquid-secondary"/>
-  </linearGradient>
-  <path id="liquidCurveA" d="M -40 70 C 90 170,-70 250,45 310 S -40 455,25 605 S 15 680,-40 760"/>
-  <path id="liquidCurveB" d="M 400 -45 C 285 100,435 190,340 255 S 400 410,340 505 S 285 660,420 770"/>
-  <path id="liquidCurveC" d="M -40 570 C 125 460,155 675,275 590 S 345 555,410 505"/>
- </defs>
- <g id="liquidBandA" class="liquid-band"><use href="#liquidCurveA" class="liquid-haze" stroke="url(#liquidA)"/><use href="#liquidCurveA" class="liquid-body" stroke="url(#liquidA)"/><use href="#liquidCurveA" class="liquid-sheen" stroke="url(#liquidA)"/></g>
- <g id="liquidBandB" class="liquid-band"><use href="#liquidCurveB" class="liquid-haze" stroke="url(#liquidB)"/><use href="#liquidCurveB" class="liquid-body" stroke="url(#liquidB)"/><use href="#liquidCurveB" class="liquid-sheen" stroke="url(#liquidB)"/></g>
- <g id="liquidBandC" class="liquid-band"><use href="#liquidCurveC" class="liquid-haze" stroke="url(#liquidA)"/><use href="#liquidCurveC" class="liquid-body" stroke="url(#liquidA)"/><use href="#liquidCurveC" class="liquid-sheen" stroke="url(#liquidA)"/></g>
-</svg>
 <header class="header"><div class="eyebrow"><img class="brand-mark" src="brand_monochrome.png" alt=""/>СЕЙЧАС ИГРАЕТ</div><div class="topline"><button class="switcher" id="device">Очередь&nbsp; · &nbsp;Устройство</button><button class="queue-button" id="queueOpen" aria-label="Открыть очередь"><i></i><i></i><i></i></button></div></header>
-<div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"><div class="reactive-edge-light" id="edgeAura" aria-hidden="true"><svg viewBox="0 0 360 360" aria-hidden="true"><path class="edge-liquid-back" d="M 40 170 C 10 70 100 2 185 23 S 345 65 321 156 S 355 297 218 335 S 5 298 40 170"/><path class="edge-liquid-front" d="M 40 170 C 10 70 100 2 185 23 S 345 65 321 156 S 355 297 218 335 S 5 298 40 170"/></svg></div></div>
-<button class="deck-home" id="deckHome" type="button" aria-label="Вернуться к играющей обложке" title="К текущему треку" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+<div class="stack" id="stack" aria-label="Свайп влево — следующий трек, вправо — предыдущий"><div class="reactive-edge-light" id="edgeAura" aria-hidden="true"></div></div>
 <div class="track-title" id="title"><span class="song-title-viewport"><span id="titleInner">Alien Blues</span></span><span class="song-artist" id="titleArtist">Vundabar</span></div>
 <div class="deck-track-title" id="deckTitle" aria-live="off" aria-hidden="true"></div>
 <div class="timeline" id="timeline" aria-label="Перемотка"><div class="timeline-static-fill" id="timelineStaticFill" aria-hidden="true"></div><span class="timeline-glass-shine" aria-hidden="true"></span></div>
@@ -1214,4 +1127,4 @@ html:not(.modern-timeline) .play .tg-transport-icon{width:75%!important;height:7
 <button class="nav-item" type="button" data-tab="Настройки" aria-label="Настройки" title="Настройки"><svg class="tg-nav-icon" xmlns="http://www.w3.org/2000/svg" viewBox="385 0 203 199.19" fill="currentColor" aria-hidden="true"><path opacity=".8" d="M583.36,131.66c-9.46-7.68-15.51-19.4-15.51-32.53v-.79c0-13.14,6.05-24.86,15.51-32.53,4.05-3.28,5.62-8.79,3.93-13.72-7.57-22.02-24.34-39.75-45.72-48.61-5.67-2.35-12.29-.23-15.47,5.02-7.34,12.11-20.64,20.21-35.84,20.21h0c-15.2,0-28.5-8.1-35.84-20.21-3.18-5.24-9.79-7.37-15.45-5.02-20.81,8.62-37.25,25.65-45.09,46.85-1.94,5.23-.4,11.2,4.05,14.56,10.14,7.64,16.69,19.78,16.69,33.46v.79c0,13.67-6.55,25.81-16.69,33.46-4.36,3.28-6.04,9.12-4.17,14.24,8.46,23.16,27.15,41.4,50.62,49.2,4.88,1.62,10.3.11,13.57-3.85,7.68-9.31,19.3-15.24,32.31-15.24h0c13.01,0,24.63,5.93,32.31,15.24,3.27,3.97,8.71,5.47,13.59,3.85,23.94-7.96,42.91-26.77,51.11-50.6,1.7-4.94.15-10.47-3.91-13.77ZM490.49,127.58c-15.45,0-27.98-12.53-27.98-27.98s12.53-27.98,27.98-27.98,27.98,12.53,27.98,27.98-12.53,27.98-27.98,27.98Z"/></svg><span class="nav-label">Настройки</span></button>
 </nav>
 <div class="toast" id="toast"></div><input id="files" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" multiple hidden><audio id="audio"></audio></main>
-<script src="app.js"></script></body></html>
+<script src="liquid-gradient.js"></script><script src="app.js"></script></body></html>

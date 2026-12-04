@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
                     evaluate("window.nativeReactiveStatus(false, 'Аудиовизуализация недоступна на этом устройстве')")
                     return
                 }
-                main.postDelayed(this, if (isLowMemoryDevice()) 120L else 72L) // 8-14 Hz; enough for restrained beat light
+                main.postDelayed(this, if (isLowMemoryDevice()) 95L else 48L) // 10-21 Hz; capture short bass onsets while visible
             }
         }
     }
