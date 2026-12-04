@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.23: original artwork layout, slower energy envelope and gentle beat accents
+// The Gathering 0.24: rebuilt album-responsive spectral light and flicker-free list transitions
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.
@@ -57,42 +57,41 @@ function applyTimelinePreference(){
   updateTimes();
 }
 let reactiveAvailable=false;
-// Native passes RMS and three FFT bands 10–18 times/second. Unlike v0.21,
-// no band directly controls a lamp: a calibrated onset detector with hysteresis
-// and refractory periods drives a bounded, slowly decaying illumination envelope.
-let meterVisibleSent=null;
-const beatLight=$('#beatAura');        // original v0.20 soft light position
-const edgeLight=$('#edgeAura');        // EXACTLY overlaps the old stack::before
+// v0.24: an independent light engine. It does not reuse any earlier beat timers.
+// A slow, programme-level envelope controls the atmosphere; spectral novelty
+// gives the artwork a bounded elastic accent. Both paint ONLY opacity/transform.
+const beatLight=$('#beatAura');
+const edgeLight=$('#edgeAura');
 const clamp01=n=>Math.max(0,Math.min(1,n));
-function makeReactiveBand(){return {mean:0,prev:0,noise:.03,ready:0,lastHit:-100,decay:0};}
-const reactiveBands={bass:makeReactiveBand(),mids:makeReactiveBand(),highs:makeReactiveBand()};
-let reactiveLevelFloor=.46,reactiveLevelBody=.46,reactiveWarmup=0;
-let reactiveSoft=0,reactiveLastTime=0,reactiveLastDraw=0;
-let reactiveLast={edge:-1,soft:-1};
+let meterVisibleSent=null;
+let lightTime=0,lightReady=0,lightFloor=.35,lightTop=.65,lightBody=.35;
+let lightEnergy=0,lightBeat=0,lightMid=0;
+let lightBass={previous:0,average:0,noise:.03,last:-100};
+let lightMids={previous:0,average:0,noise:.03,last:-100};
+let lightPaint={energy:-1,beat:-1,mid:-1};
 function isPlayerActuallyVisible(){
   return !document.hidden && !$('#libraryPanel')?.classList.contains('open') &&
     $('#settingsPanel')?.hidden !== false && !$('#overlay')?.classList.contains('open') &&
     !$('#libraryConfig')?.classList.contains('open') && !$('#trackMenu')?.classList.contains('open');
 }
 function resetReactiveLight(){
-  reactiveLevelFloor=.46;reactiveLevelBody=.46;reactiveWarmup=0;
-  reactiveSoft=0;reactiveLastTime=0;reactiveLastDraw=0;
-  for(const band of Object.values(reactiveBands))Object.assign(band,makeReactiveBand());
-  reactiveLast={edge:-1,soft:-1};
-  document.documentElement.style.removeProperty('--tg-active-ambient-opacity');
-  if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.84)';}
-  if(edgeLight){edgeLight.style.opacity='0';edgeLight.style.transform='translate3d(0,0,0) scale(1.02)';}
+  lightTime=0;lightReady=0;lightFloor=.35;lightTop=.65;lightBody=.35;
+  lightEnergy=0;lightBeat=0;lightMid=0;
+  lightBass={previous:0,average:0,noise:.03,last:-100};
+  lightMids={previous:0,average:0,noise:.03,last:-100};
+  lightPaint={energy:-1,beat:-1,mid:-1};
+  if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.91)';}
+  if(edgeLight){edgeLight.style.opacity='0';edgeLight.style.transform='translate3d(0,0,0) scale(.99)';}
 }
 function setReactiveVisual(enabled){
   const active=!!enabled && reactiveAvailable && playing && isPlayerActuallyVisible();
   document.documentElement.classList.toggle('reactive-glow-on',active);
   document.documentElement.classList.toggle('ui-obscured',!isPlayerActuallyVisible());
-  const shouldMeter=active;
-  if(shouldMeter!==meterVisibleSent){
-    meterVisibleSent=shouldMeter;
-    native?.setReactiveMeterVisible?.(shouldMeter);
+  if(active!==meterVisibleSent){
+    meterVisibleSent=active;
+    native?.setReactiveMeterVisible?.(active);
   }
-  if(!active && reactiveLast.edge!==-1)resetReactiveLight();
+  if(!active && lightPaint.energy!==-1)resetReactiveLight();
 }
 function setReactiveGlow(enabled,fromNative=false){
   reactiveGlow=!!enabled;
@@ -116,104 +115,75 @@ window.nativeReactiveStatus=(available,message)=>{
   }
   setReactiveVisual(reactiveGlow);
 };
-/**
- * A transient must be a NEW rise relative to the preceding samples AND
- * significantly stronger than ordinary FFT jitter. The ~220-280 ms refractory
- * period prevents a distorted guitar or constant loud chorus from strobing.
- * These bands are spectral groups, not claims to recognise specific instruments.
- */
-function analyzeReactiveBand(band,raw,now,dt,{threshold,noiseFactor,cooldown,gain}){
-  const value=clamp01(Number(raw)||0);
-  if(band.ready<8){
-    band.mean+=(value-band.mean)*.28;
-    band.prev=value;
-    band.ready++;
-    return 0;
-  }
-  const rise=Math.max(0,value-band.prev);
-  // Slowly learn the running baseline; respond faster when the track gets quiet.
-  band.mean+=(value-band.mean)*(value<band.mean?.065:.025);
-  band.noise+=(Math.abs(value-band.prev)-band.noise)*.045;
-  band.prev=value;
-  band.decay*=Math.exp(-dt/.29);
-  const minRise=Math.max(threshold,band.noise*noiseFactor);
-  const candidate=clamp01((rise-minRise)*gain + Math.max(0,value-band.mean-.19)*.40);
-  const isNewHit=candidate>.32 && now-band.lastHit>cooldown && value>band.mean+.055;
-  if(isNewHit){
-    band.decay=Math.max(band.decay,Math.min(.95,candidate*.76));
-    band.lastHit=now;
-  }
-  return band.decay;
+// Spectral novelty rather than arbitrary flash timers. A steady distorted
+// guitar or loud compressor cannot repeatedly retrigger the same attack.
+function detectLightAttack(state,raw,now,dt,minimum,cooldown){
+  const v=clamp01(Number(raw)||0);
+  if(lightReady<9){state.previous=v;state.average+=(v-state.average)*.3;return 0;}
+  const rise=Math.max(0,v-state.previous);
+  state.average+=(v-state.average)*(1-Math.exp(-dt/(v<state.average?.30:1.55)));
+  state.noise+=(Math.abs(v-state.previous)-state.noise)*.07;
+  state.previous=v;
+  const significant=Math.max(minimum,state.noise*1.25);
+  if(rise<=significant || now-state.last<cooldown || v<state.average+.065)return 0;
+  state.last=now;
+  return clamp01((rise-significant)*5.0 + (v-state.average-.065)*1.5);
 }
-/** v0.23 music light. Choruses are handled by a LONG smooth energy envelope;
- * drum hits independently produce a SHORT restrained pulse behind the art.
- * Do not change any gradient, CSS blur, DOM order or artwork layout per sample.
- * This is spectral activity detection, not real chorus/drum classification. */
+// Samples arrive at ~8-14 Hz from the Android FFT/RMS analyser, only on the
+// visible playing screen. No DOM creation, no canvas or SVG filter per sample.
 window.nativeAudioSpectrum=(level,bass,mids,highs)=>{
   if(!reactiveGlow || !reactiveAvailable || !playing || !isPlayerActuallyVisible())return;
   const now=performance.now()/1000;
-  const dt=reactiveLastTime?Math.max(.035,Math.min(.20,now-reactiveLastTime)):.072;
-  reactiveLastTime=now;
-  const v=clamp01(Number(level)||0);
-  const bValue=clamp01(Number(bass)||0);
-  const mValue=clamp01(Number(mids)||0);
-  // Use 1s body and ~20s adaptive quiet reference. The long-term floor does
-  // not chase a chorus in a few beats; a loud sustained section stays lit.
-  if(reactiveWarmup<8){
-    reactiveWarmup++;
-    reactiveLevelFloor+=(v-reactiveLevelFloor)*.28;
-    reactiveLevelBody+=(v-reactiveLevelBody)*.28;
+  const dt=lightTime?Math.max(.035,Math.min(.24,now-lightTime)):.075;
+  lightTime=now;
+  const value=clamp01(Number(level)||0);
+  if(lightReady<9){
+    lightReady++;
+    lightFloor+=(value-lightFloor)*.35;
+    lightTop+=(value-lightTop)*.35;
+    lightBody+=(value-lightBody)*.35;
   }else{
-    const floorTau=v<reactiveLevelFloor?1.6:26;
-    const bodyTau=v>reactiveLevelBody?.55:1.55;
-    reactiveLevelFloor+=(v-reactiveLevelFloor)*(1-Math.exp(-dt/floorTau));
-    reactiveLevelBody+=(v-reactiveLevelBody)*(1-Math.exp(-dt/bodyTau));
+    // Quiet reference recovers quickly in a break but does not follow a chorus.
+    lightFloor+=(value-lightFloor)*(1-Math.exp(-dt/(value<lightFloor?1.5:18)));
+    lightTop+=(value-lightTop)*(1-Math.exp(-dt/(value>lightTop?.55:10)));
+    lightBody+=(value-lightBody)*(1-Math.exp(-dt/(value>lightBody?.72:1.45)));
   }
-  const b=analyzeReactiveBand(reactiveBands.bass,bValue,now,dt,
-    {threshold:.035,noiseFactor:1.4,cooldown:.30,gain:4.7});
-  const m=analyzeReactiveBand(reactiveBands.mids,mValue,now,dt,
-    {threshold:.058,noiseFactor:1.6,cooldown:.39,gain:3.1});
-  // High band never triggers an independent flash; distorted guitars and
-  // cymbals often have a constant noisy high-frequency floor.
-  const highBand=reactiveBands.highs;
-  const h=clamp01(Number(highs)||0);
-  highBand.prev=h;highBand.mean+=(h-highBand.mean)*.08;
-  const relativeEnergy=clamp01((reactiveLevelBody-reactiveLevelFloor-.026)*3.3);
-  const absoluteEnergy=clamp01((reactiveLevelBody-.36)*1.72);
-  const targetSoft=clamp01(relativeEnergy*.82+absoluteEnergy*.25);
-  // A slow tail is essential. No strobe even during uninterrupted power chords.
-  const softTau=targetSoft>reactiveSoft?.76:1.75;
-  reactiveSoft+=(targetSoft-reactiveSoft)*(1-Math.exp(-dt/softTau));
-  const gesturing=$('#stack')?.classList.contains('gesture-active') ||
-    $('#stack')?.classList.contains('is-sliding') ||
-    $('#stack')?.classList.contains('deck-mode') ||
-    $('#stack')?.classList.contains('depth-drag');
-  if(now-reactiveLastDraw<(lowPowerDevice?.12:.082))return;
-  reactiveLastDraw=now;
-  // During a swipe simply pause extra light, never touch the existing base.
-  const soft=gesturing?0:reactiveSoft;
-  const edge=gesturing?0:clamp01(b*.90+m*.10);
-  // Main coloured backdrop is still the very same v0.20 layer. We only
-  // softly raise its alpha during a loud passage, never add new spots.
-  if(Math.abs(soft-reactiveLast.soft)>.014){
-    const alpha=(lowPowerDevice?.42:.68)+(lowPowerDevice?.075:.16)*soft;
-    document.documentElement.style.setProperty('--tg-active-ambient-opacity',alpha.toFixed(3));
-    if(beatLight){
-      beatLight.style.opacity=(soft*(lowPowerDevice?.39:.70)).toFixed(3);
-      beatLight.style.transform='translate3d(0,0,0) scale('+(.86+(lowPowerDevice?.13:.31)*soft).toFixed(3)+')';
-    }
-    reactiveLast.soft=soft;
+  const bassAttack=detectLightAttack(lightBass,bass,now,dt,.032,.27);
+  const midAttack=detectLightAttack(lightMids,mids,now,dt,.055,.34);
+  // Attack quickly, relax with an elastic tail. Hits remain visibly distinct.
+  lightBeat=Math.max(bassAttack,lightBeat*Math.exp(-dt/.29));
+  lightMid=Math.max(midAttack,lightMid*Math.exp(-dt/.33));
+  // Compare recent musical intensity with the song's own quiet baseline.
+  // The range floor is intentional: loud, compressed material must not pin 1.
+  const dynamic=Math.max(.12,lightTop-lightFloor);
+  const relative=clamp01((lightBody-lightFloor-.018)/dynamic);
+  const sustained=clamp01((lightBody-.31)*1.45);
+  const target=clamp01(relative*.66+sustained*.50);
+  const smoothTau=target>lightEnergy?.76:1.65;
+  lightEnergy+=(target-lightEnergy)*(1-Math.exp(-dt/smoothTau));
+  const muted=!!$('#stack')?.matches('.gesture-active,.is-sliding,.deck-mode,.depth-drag');
+  const energy=muted?lightEnergy*.48:lightEnergy;
+  const beat=muted?lightBeat*.30:lightBeat;
+  const mid=muted?lightMid*.35:lightMid;
+  // Each CSS gradient is painted once per palette; on music samples only the
+  // already-composited layer's transform and alpha are changed.
+  if(beatLight && (Math.abs(energy-lightPaint.energy)>.012 || Math.abs(mid-lightPaint.mid)>.05)){
+    beatLight.style.opacity=(lowPowerDevice ? .08+.47*energy : .10+.76*energy+.08*mid).toFixed(3);
+    const scale=.90+energy*(lowPowerDevice?.18:.30)+mid*.036;
+    beatLight.style.transform=`translate3d(${(mid*1.5).toFixed(2)}%,0,0) scale(${scale.toFixed(3)})`;
+    lightPaint.energy=energy;lightPaint.mid=mid;
   }
-  if(edgeLight&&Math.abs(edge-reactiveLast.edge)>.022){
-    edgeLight.style.opacity=(edge*(lowPowerDevice?.15:.28)).toFixed(3);
-    edgeLight.style.transform='translate3d(0,0,0) scale('+(1.02+edge*(lowPowerDevice?.052:.09)).toFixed(3)+')';
-    reactiveLast.edge=edge;
+  if(edgeLight && (Math.abs(beat-lightPaint.beat)>.035 || Math.abs(energy-lightPaint.edgeEnergy||0)>.045)){
+    const level=.17+energy*.32+beat*(lowPowerDevice?.27:.46);
+    edgeLight.style.opacity=Math.min(.91,level).toFixed(3);
+    const scale=1+energy*.055+beat*(lowPowerDevice?.085:.155);
+    edgeLight.style.transform=`translate3d(0,0,0) scale(${scale.toFixed(3)})`;
+    lightPaint.beat=beat;lightPaint.edgeEnergy=energy;
   }
 };
-// Older HTML tests and demos supplied amplitude only. The Android build uses
-// actual FFT bands. Feed a flat spectrum rather than synthesising fake kicks.
-window.nativeAudioLevel=(level)=>window.nativeAudioSpectrum(level,level,level,level);
-
+// Browser smoke tests can inject amplitude without pretending to recognise
+// bass/drums. Real Android playback always supplies the independent FFT bands.
+window.nativeAudioLevel=level=>window.nativeAudioSpectrum(level,level,level,level);
 
 let tracks = [
   {id:'demo:1',title:'Alien Blues',artist:'Vundabar',album:'Gawk',cover:coverData,duration:258,colors:['#8c8068','#c4a990']},
@@ -296,6 +266,7 @@ try {const saved=JSON.parse(localStorage.getItem(LIBRARY_PREF_KEY) || 'null');
 }catch(_){}
 let searchTerm = '';
 let stackAnimating = false;
+let playerSceneDirty=false;
 let scrub = null;
 let pendingSeek = null;
 let lastWaveTime = 0;
@@ -498,10 +469,13 @@ function paintAmbientLight(colors){
   const inactive=1-ambientFront;
   const next=layers[inactive];
   if(!next)return;
-  next.style.setProperty('--ambient-one',a+'d8');
-  next.style.setProperty('--ambient-two',b+'ca');
+  next.style.setProperty('--ambient-one',a+'c8');
+  next.style.setProperty('--ambient-two',b+'be');
+  next.style.setProperty('--liquid-one',a);
+  next.style.setProperty('--liquid-two',b);
   // Only change gradient paint when the ACTUAL playing track changes.
-  if(beatLight){beatLight.style.setProperty('--beat-one',a+'de');beatLight.style.setProperty('--beat-two',b+'c5');}
+  if(beatLight){beatLight.style.setProperty('--beat-one',a+'f5');beatLight.style.setProperty('--beat-two',b+'ec');}
+  if(edgeLight){edgeLight.style.setProperty('--halo-one',a+'fa');edgeLight.style.setProperty('--halo-two',b+'f0');}
   next.classList.add('visible');
   layers[ambientFront]?.classList.remove('visible');
   ambientFront=inactive;
@@ -644,6 +618,8 @@ function transitionHistoryBack(){
     if(stackCards?.front!==expected)return;
     for(const key of ['back1','back2','back3','back4'])old[key].remove();
     old.front.remove();
+    // Remove any surviving temporary album from an interrupted history handoff.
+    for(const extra of stack.querySelectorAll('.album.history-old-back,.album.leaving-right'))extra.remove();
     for(const key of ['back1','back2','back3','back4'])
       stackCards[key]?.classList.remove('history-new-back');
     const previous=makeStackCard(previousPlayableId(),'prev-card');
@@ -1072,7 +1048,10 @@ function choose(id, direction = 1, fromNative = false, options = {}) {
     }
   }
   if (changed) {
-    if(instantDeck){
+    if($('#libraryPanel').classList.contains('open') && !instantDeck){
+      // Do not animate/rebuild hidden GPU artwork while choosing in the list.
+      playerSceneDirty=true;
+    }else if(instantDeck){
       leaveDeckMode();stackMarkup();
     }else if(historyJump){
       updatePlayerChrome(true);
@@ -1124,7 +1103,7 @@ function queueItem(t, isCurrent = false) {
     '</strong><small>' + esc(t.artist) + '</small></div>' +
     (isCurrent ? '<span class="queue-playing">◖))</span>' : '<span class="handle" aria-label="Перетащить для изменения порядка">≡</span>');
   if (!isCurrent) row.querySelector('.queue-label').addEventListener('click', () => {
-    choose(t.id,1);
+    choose(row.dataset.id,1);
     setQueueSheet('closed');
   });
   return row;
@@ -1164,8 +1143,10 @@ function refreshStackForQueue() {
 // Only the future Media3 items are replaced. The current decoder is never
 // stopped/prepared again, even with 1500+ tracks in the library.
 // Shuffle must NOT call stackMarkup() or queueList.replaceChildren().
+let shuffledStackDirty=false;
 // Reuse existing image nodes to avoid flashes and expensive WebView decoding.
-function refreshShuffledArtworkInPlace(){
+function refreshShuffledArtworkInPlace(force=false){
+  if(!force && $('#overlay').classList.contains('open')){shuffledStackDirty=true;return;}
   if(deckMode){paintDeck(deckDepth,false);return;}
   if(stackAnimating){stackNeedsRebuild=true;return;}
   if(!stackCards || stackCards.front?.dataset.id!==String(current))return;
@@ -1182,30 +1163,67 @@ function refreshShuffledArtworkInPlace(){
   }
   // The hero and its bright travelling rim are intentionally untouched.
 }
+// Row-slot recycling is intentional: detaching/reinserting 65 <img> nodes
+// made Android WebView flash the whole queue during Shuffle. Keep the actual
+// DOM rows and their image compositor surfaces at fixed positions.
+const queueThumbObserver=typeof IntersectionObserver==='function'
+  ?new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        if(!entry.isIntersecting)continue;
+        queueThumbObserver.unobserve(entry.target);
+        loadShuffledThumbnail(entry.target);
+      }
+    },{root:$('#queueList'),rootMargin:'120px'}):null;
+function loadShuffledThumbnail(row){
+  const uri=row.dataset.newCoverUri||'';
+  const targetId=row.dataset.id;
+  const cover=row.querySelector('.queue-cover');
+  if(!cover)return;
+  if(!uri){cover.querySelector('img')?.remove();return;}
+  const img=typeof Image==='function'?new Image():document.createElement('img');
+  img.alt='';img.decoding='async';
+  img.onload=()=>{
+    // Async cover from an older shuffle must NEVER appear over a newer row.
+    if(!row.isConnected || row.dataset.id!==targetId || row.dataset.newCoverUri!==uri)return;
+    const old=cover.querySelector('img');
+    if(old)old.replaceWith(img);else cover.appendChild(img);
+  };
+  img.onerror=()=>{if(row.dataset.id===targetId)cover.querySelector('img')?.remove();};
+  img.src=uri;
+}
+function refreshQueueRowSlot(row,id){
+  id=String(id);
+  if(row.dataset.id===id)return;
+  const t=track(id);if(!t)return;
+  row.dataset.id=id;
+  row.querySelector('.queue-label strong').textContent=t.title;
+  row.querySelector('.queue-label small').textContent=t.artist;
+  const cover=row.querySelector('.queue-cover');
+  const colors=t.colors||DEFAULT_COLORS;
+  const backing=cover?.querySelector('.art');
+  if(backing){backing.style.setProperty('--a',colors[0]);backing.style.setProperty('--b',colors[1]);}
+  row.dataset.newCoverUri=t.cover||t.coverUri||'';
+  queueThumbObserver?.unobserve(row);
+  if(queueThumbObserver && row.dataset.newCoverUri)queueThumbObserver.observe(row);
+  else loadShuffledThumbnail(row);
+}
 function renderShuffledQueueInPlace(){
   if(dragQueue || !$('#overlay').classList.contains('open'))return;
   const list=$('#queueList'),future=upcomingIds();
   const visible=future.slice(0,queueDisplayLimit);
-  const existing=new Map(Array.from(list.querySelectorAll('.queue-item'))
-    .map(row=>[String(row.dataset.id),row]));
-  // Keep the current row, scroll position and all reusable artwork nodes.
+  const rows=Array.from(list.querySelectorAll('.queue-item'));
   for(let i=0;i<visible.length;i++){
-    const id=visible[i];
-    let row=existing.get(id);
-    if(!row){const t=track(id);if(!t)continue;row=queueItem(t);}
-    const at=list.children[i];
-    if(at!==row)list.insertBefore(row,at||null);
+    let row=rows[i];
+    if(!row){const t=track(visible[i]);if(!t)continue;
+      row=queueItem(t);list.insertBefore(row,list.querySelector('.queue-more'));}
+    else refreshQueueRowSlot(row,visible[i]);
   }
-  const ids=new Set(visible);
-  for(const row of Array.from(list.querySelectorAll('.queue-item'))){
-    if(!ids.has(String(row.dataset.id)))row.remove();
-  }
+  for(let i=visible.length;i<rows.length;i++){queueThumbObserver?.unobserve(rows[i]);rows[i].remove();}
   let more=list.querySelector('.queue-more');
   if(future.length>visible.length){
     if(!more){more=document.createElement('button');more.className='queue-more';
-      more.onclick=()=>{queueDisplayLimit+=75;renderQueue();};}
+      more.onclick=()=>{queueDisplayLimit+=75;renderQueue();};list.appendChild(more);}
     more.textContent='Показать ещё ('+(future.length-visible.length)+')';
-    list.appendChild(more);
   }else if(more)more.remove();
   $('#queueCount').textContent='В очереди: '+future.length;
   updateShuffleButton();
@@ -1576,6 +1594,11 @@ let sheetStage = 'closed';
 let sheetSwipe = null;
 function setQueueSheet(stage){
   if(!['closed','partial','full'].includes(stage))return;
+  if(stage==='closed' && shuffledStackDirty){
+    // Replace future covers while still obscured by the queue sheet.
+    shuffledStackDirty=false;
+    refreshShuffledArtworkInPlace(true);
+  }
   if(stage==='closed' && dragQueue)finishQueueDrag(true);
   sheetStage=stage;
   const overlay=$('#overlay');
@@ -1906,7 +1929,8 @@ function nativePlaybackState(state) {
       currentPosition = 0;
       playerState = null;
       pendingSeek=null;
-      if(!onDeckPlaybackAdvance(oldIndex,newIndex))
+      if($('#libraryPanel').classList.contains('open'))playerSceneDirty=true;
+      else if(!onDeckPlaybackAdvance(oldIndex,newIndex))
         updateStack(direction); // auto-next animates only when not browsing the deck
       if(dragQueue)finishQueueDrag(true);
       renderQueue();
@@ -2445,7 +2469,10 @@ function showPlayer(){
 }
 function closeLibrary(){
   exitTrackSelection();hiddenView=false;closeTrackMenu();closeAlbum();
+  // Finish the player scene behind the opaque library, THEN expose it.
+  if(playerSceneDirty){stackMarkup();updatePlayerChrome(true);playerSceneDirty=false;}
   $('#libraryPanel').classList.remove('open');
+  $('#screen').classList.remove('library-visible');
   setActiveNav(!$('#settingsPanel').hidden?'Настройки':'Плеер');
 }
 function openLibrary(reset=false){
@@ -2453,6 +2480,7 @@ function openLibrary(reset=false){
   if(!$('#settingsPanel').hidden)$('#settingsPanel').hidden=true;
   const open=$('#libraryPanel').classList.contains('open');
   $('#libraryPanel').classList.add('open');
+  $('#screen').classList.add('library-visible');
   if(reset){
     exitTrackSelection();hiddenView=false;closeTrackMenu();
     closeAlbum();

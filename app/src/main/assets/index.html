@@ -950,6 +950,98 @@ html.lite-motion .bottom-nav,html.lite-motion .timeline{backdrop-filter:none!imp
   .track-jump.previous{left:5%!important;right:auto!important;}
   .track-jump.next{left:28%!important;right:auto!important;}
 }
+
+/* v0.24 — LIGHTING REBUILT FROM ZERO. No old halo breath, timed flashes,
+   continually changing CSS filters or multiple live blur layers. The only
+   music-driven properties are opacity + transform on two composited elements.
+   Each radial texture is repainted only when the playing cover's palette changes. */
+.screen{background:#1c171d!important;transition:none!important;}
+.screen>.ambient-layer{
+  z-index:0!important;position:absolute;inset:-1% -2%!important;
+  pointer-events:none;contain:paint;will-change:auto!important;
+  opacity:0!important;transform:none!important;
+  background:
+    radial-gradient(ellipse 75% 45% at 45% 21%,var(--ambient-one,#d4a681c8) 0%,transparent 87%),
+    radial-gradient(ellipse 70% 45% at 76% 57%,var(--ambient-two,#a791babe) 0%,transparent 95%),
+    radial-gradient(ellipse 61% 45% at 19% 73%,var(--ambient-two,#a791ba99) 0%,transparent 100%)!important;
+  transition:opacity 800ms ease!important;
+}
+.screen>.ambient-layer.visible{opacity:.52!important;}
+html.reactive-glow-on .screen>.ambient-layer.visible,
+html.lite-motion.reactive-glow-on .screen>.ambient-layer.visible{
+  opacity:.52!important;transform:none!important;transition:opacity 800ms ease!important;
+}
+html.lite-motion .screen>.ambient-layer.visible{opacity:.38!important;}
+/* Atmosphere: a large fluid luminous surface with offset chroma lobes.
+   No gaussian blur, SVG displacement or software canvas: pre-rasterised gradients. */
+.screen>.reactive-beat-light{
+  position:absolute;z-index:1;pointer-events:none;
+  left:-15%;top:9%;width:130%;height:62%;border-radius:48%;contain:paint;
+  opacity:0;transform-origin:49% 43%;
+  transform:translate3d(0,0,0) scale(.91);
+  background:
+    radial-gradient(ellipse 50% 34% at 39% 39%,var(--beat-one,#ddb797e8) 0%,transparent 91%),
+    radial-gradient(ellipse 40% 42% at 69% 59%,var(--beat-two,#b99fdcd9) 0%,transparent 92%),
+    radial-gradient(ellipse 45% 37% at 51% 59%,#fff5cd38 0%,transparent 88%)!important;
+  transition:transform 230ms cubic-bezier(.15,.83,.3,1),opacity 260ms ease!important;
+  will-change:auto;
+}
+html.reactive-glow-on .screen>.reactive-beat-light{will-change:transform,opacity;}
+html.lite-motion .screen>.reactive-beat-light{
+  transition:transform 290ms ease,opacity 340ms ease!important;
+}
+/* Different artwork light: a softer, broader, irregular chromatic corona,
+   directly beneath the covers. Its elastic size follows onset strength. */
+.stack>.reactive-edge-light{
+  position:absolute;z-index:0;pointer-events:none;inset:-34% -35% -37%;
+  border-radius:48%;contain:paint;opacity:0;
+  transform:translate3d(0,0,0) scale(.99);transform-origin:50% 51%;
+  background:
+    radial-gradient(ellipse 44% 34% at 28% 42%,var(--halo-one,#e5af9cfa) 0%,transparent 96%),
+    radial-gradient(ellipse 42% 39% at 72% 67%,var(--halo-two,#bba9dffa) 0%,transparent 97%),
+    radial-gradient(ellipse 47% 47% at 50% 50%,#fff4d85f 0%,transparent 96%)!important;
+  transition:transform 235ms cubic-bezier(.14,.79,.25,1),opacity 215ms ease!important;
+  will-change:auto;
+}
+html.reactive-glow-on .stack>.reactive-edge-light{will-change:transform,opacity;}
+.stack.deck-mode>.reactive-edge-light,
+.stack.gesture-active>.reactive-edge-light,
+.stack.is-sliding>.reactive-edge-light,
+.stack.depth-drag>.reactive-edge-light{opacity:0!important;will-change:auto!important;}
+.stack::before,.stack::after{display:none!important;animation:none!important;}
+/* Single clean contour; NO stacked coloured, blurred box-shadows on each card. */
+.stack .album>.cover-rim{
+  border:1px solid #fff4e8a8!important;
+  box-shadow:inset 0 0 3px #ffffff38,0 0 9px #f4dfbb60!important;
+  filter:none!important;
+}
+.stack.glow-muted .album>.cover-rim,
+.stack.gesture-active .album>.cover-rim,
+.stack.is-sliding .album>.cover-rim{box-shadow:none!important;}
+/* Prevent back-facing player GPU surfaces from flashing over the library.
+   No visibility changes to the oval navigation itself. */
+.screen.library-visible>.header,
+.screen.library-visible>.stack,
+.screen.library-visible>.ambient-layer,
+.screen.library-visible>.reactive-beat-light,
+.screen.library-visible>.track-title,
+.screen.library-visible>.deck-track-title,
+.screen.library-visible>.timeline,
+.screen.library-visible>.play,
+.screen.library-visible>.track-jump,
+.screen.library-visible>.times,
+.screen.library-visible>.actions{visibility:hidden!important;}
+/* Eliminate the late phantom backdrop: when old art exits, all its artwork,
+   backing and rim fade together, not just the image child. */
+.stack.history-switching.history-stagger-active .album.history-old-back{
+  animation:tg24-old-card-out 230ms ease-out 150ms both!important;
+}
+@keyframes tg24-old-card-out{to{opacity:0;visibility:hidden;}}
+/* Queue Shuffle never needs a fade, scaling or compositor recreation of rows. */
+.queue-list>.queue-item{contain:layout style;}
+@media (prefers-reduced-motion:reduce){
+ .screen>.reactive-beat-light,.stack>.reactive-edge-light{transition:none!important;}
+}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
