@@ -1,5 +1,5 @@
 'use strict';
-// The Gathering 0.26: ShaderSmith-inspired fluid mesh GPU shader and native FFT envelopes
+// The Gathering 0.27: smoother rhythmic WebGL fluid with frame-cadence correction
 // surfacing on top, compositor-only transitions and pinned library bulk actions.
 // Native Media3 remains the sole source of playback position and state.
 // Keep the four permanent cover layers; paint only transforms while dragging.

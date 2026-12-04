@@ -1,4 +1,4 @@
-/* The Gathering 0.26 — fluid mesh lighting.
+/* The Gathering 0.27 — smoothly audio-reactive fluid mesh lighting.
  * Original, self-contained GLSL/WebGL renderer inspired by ShaderSmith's
  * documented Liquid preset controls (five-colour palette, amplitude, speed).
  * It is NOT a copy or vendored build of the shadersmith-r3f package.
@@ -73,13 +73,30 @@
       vec2 centered=(uv-.5)*vec2(.92,.9);
       float edge=length(centered);
       float mask=1.-smoothstep(.20,.69,edge);
-      float n=hash21(gl_FragCoord.xy+floor(t*5.));
+      // Stable screen-space grain: never regenerate a noise pattern every 200ms.
+      float n=hash21(gl_FragCoord.xy);
       color+=(n-.5)*(uGrain*.034);
       vec3 bg=vec3(.055,.042,.065);
       color=mix(bg,color,mask*(.84+.13*e));
       gl_FragColor=vec4(clamp(color,0.,1.),1.);
     }`;
   function clamp(x,a=0,b=1){return Math.max(a,Math.min(b,x));}
+  // C1-like rise and fall: beat envelopes must not jump at sample boundaries.
+  // An onset merely schedules a pulse, whose amplitude starts at zero.
+  function smoothPulse(age,attack,decay){
+    if(age<0||age>attack+decay*4)return 0;
+    if(age<attack){const t=clamp(age/attack);return t*t*(3-2*t);}
+    return Math.exp(-Math.pow((age-attack)/decay,1.5));
+  }
+  function evaluatePulses(events,now,attack,decay){
+    let total=0;
+    for(let i=events.length-1;i>=0;i--){
+      const age=now-events[i].at;
+      if(age>attack+decay*4){events.splice(i,1);continue;}
+      total+=events[i].strength*smoothPulse(age,attack,decay);
+    }
+    return clamp(total);
+  }
   function readHex(color){
     const s=String(color||'').trim();
     if(!/^#[\da-f]{6}$/i.test(s))return [0.63,0.49,0.60];
@@ -108,8 +125,12 @@
       screen.insertBefore(this.canvas,screen.firstChild);
       this.gl=null;this.ready=false;this.running=false;this.visible=true;this.active=false;
       this.savePower=false;this.lastDraw=0;this.lastInput=0;this.frame=0;this.time=0;
-      this.level=0;this.bass=0;this.mid=0;this.peak=0;this.envelope=0;this.secondary=0;
-      this.lowAverage=.16;this.midAverage=.14;this.loudSlow=.2;this.prevBass=0;
+      this.level=0;this.peak=0;this.envelope=0;this.secondary=0;
+      this.lowAverage=.16;this.midAverage=.14;this.loudSlow=.2;
+      this.prevBass=0;this.prevMid=0;this.lastBeat=0;this.lastMid=0;
+      // Small, allocation-free-per-frame rhythmic event queues. Smooth wave
+      // shapes are calculated only at the capped render frame rate.
+      this.beatEvents=[];this.midEvents=[];
       this.palette=derivedPalette('#a48ca5','#918e78');this.targetPalette=this.palette;
       this.frameCallback=this.draw.bind(this);
       try{
@@ -146,7 +167,9 @@
     resetAudio(){
       this.level=0;this.peak=0;this.secondary=0;this.envelope=0;
       this.lowAverage=.16;this.midAverage=.14;this.loudSlow=.2;
-      this.prevBass=0;this.lastInput=0;this.lastBeat=0;
+      this.prevBass=0;this.prevMid=0;this.lastInput=0;
+      this.lastBeat=0;this.lastMid=0;
+      this.beatEvents.length=0;this.midEvents.length=0;
     }
     setPalette(colors){
       const a=colors?.[0],b=colors?.[1];
@@ -158,7 +181,7 @@
     resize(){
       if(!this.ready||!this.screen)return;
       const r=this.screen.getBoundingClientRect();
-      const scale=this.savePower?.35:.56;
+      const scale=this.savePower?.33:.50;
       const w=Math.min(this.savePower?285:440,Math.max(1,Math.round(r.width*scale)));
       const h=Math.min(this.savePower?540:860,Math.max(1,Math.round(r.height*scale)));
       if(this.canvas.width!==w||this.canvas.height!==h){this.canvas.width=w;this.canvas.height=h;
@@ -169,7 +192,11 @@
       this.active=!!state;this.visible=!document.hidden && !this.screen.classList.contains('library-visible');
       if(!this.ready)return;
       if(this.active && this.visible)this.start();
-      else {this.stop();if(was && this.visible)this.drawStatic();}
+      else {
+        this.stop();
+        // Preserve the last rendered frame on pause: drawing a zero-beat
+        // baseline instantly here used to make the background snap.
+      }
     }
     ingest(level,bass,mids,highs){
       if(!this.active||!this.ready)return;
@@ -177,22 +204,29 @@
       const dt=this.lastInput?clamp(now-this.lastInput,.025,.22):.08;
       this.lastInput=now;
       const loud=clamp(+level||0),lo=clamp(+bass||0),mi=clamp(+mids||0);
-      // 2–3 second envelope for sustained chorus: clear difference between
-      // a quiet verse and a consistently loud refrain.
-      const k=1-Math.exp(-dt/(loud>this.loudSlow?.54:2.1));
-      this.loudSlow+=(loud-this.loudSlow)*k;
-      this.level=clamp((this.loudSlow-.14)*1.6);
-      // Detect transients RELATIVE to recent bass energy. Do not constantly
-      // re-trigger on mastered loudness; moderate envelope decay avoids strobe.
-      const novelty=Math.max(0,lo-this.prevBass);
-      this.lowAverage+=(lo-this.lowAverage)*(1-Math.exp(-dt/1.1));
-      this.midAverage+=(mi-this.midAverage)*(1-Math.exp(-dt/1.1));
-      const isOnset=lo>this.lowAverage+.045 && novelty>.055 && now-(this.lastBeat||0)>.21;
-      if(isOnset){this.lastBeat=now;
-        this.peak=Math.max(this.peak,clamp((novelty-.025)*3.3));}
-      const mRise=Math.max(0,mi-this.midAverage-.04);
-      this.secondary=Math.max(this.secondary,clamp(mRise*1.9));
-      this.prevBass=lo;
+      // Slow musical phrase envelope: the chorus remains brighter than verse,
+      // but never snaps to the instantaneous compressor/RMS fluctuation.
+      const loudTau=loud>this.loudSlow?.65:1.75;
+      this.loudSlow+=(loud-this.loudSlow)*(1-Math.exp(-dt/loudTau));
+      this.level=clamp((this.loudSlow-.13)*1.62);
+      const bassRise=Math.max(0,lo-this.prevBass);
+      const midRise=Math.max(0,mi-this.prevMid);
+      const bassBaseline=this.lowAverage,midBaseline=this.midAverage;
+      this.lowAverage+=(lo-this.lowAverage)*(1-Math.exp(-dt/1.05));
+      this.midAverage+=(mi-this.midAverage)*(1-Math.exp(-dt/1.10));
+      // A new hit starts a bell-like envelope at ZERO, rather than assigning
+      // a discontinuous full-strength uBeat/uMid to the shader in one frame.
+      if(lo>bassBaseline+.065 && bassRise>.078 && now-this.lastBeat>.25){
+        this.lastBeat=now;
+        this.beatEvents.push({at:now,strength:clamp(.24+(bassRise-.05)*2.65,.24,.89)});
+        if(this.beatEvents.length>5)this.beatEvents.shift();
+      }
+      if(mi>midBaseline+.075 && midRise>.10 && now-this.lastMid>.28){
+        this.lastMid=now;
+        this.midEvents.push({at:now,strength:clamp(.18+(midRise-.075)*1.55,.18,.65)});
+        if(this.midEvents.length>5)this.midEvents.shift();
+      }
+      this.prevBass=lo;this.prevMid=mi;
     }
     stop(){if(this.frame)cancelAnimationFrame(this.frame);this.frame=0;this.running=false;}
     start(){if(!this.ready||this.running)return;this.running=true;this.frame=requestAnimationFrame(this.frameCallback);}
@@ -202,17 +236,28 @@
       this.paletteAnimationStart=performance.now();
       this.frame=requestAnimationFrame(this.frameCallback);
     }
-    drawStatic(){if(!this.ready)return;this.renderFrame(0);}
+    drawStatic(){if(!this.ready)return;this.renderFrame(this.time);}
     draw(now){
       if(!this.ready){this.running=false;return;}
-      const fps=this.savePower?11:24;
+      // 30/10 evenly divide a common 60 Hz refresh rate. At 24 FPS the
+      // alternating 2/3-display-frame pacing made even smooth liquid judder.
+      // Lower shader resolution compensates for the 24 -> 30 FPS increase.
+      const fps=this.savePower?10:30;
       if(!this.lastDraw||now-this.lastDraw>=(1000/fps)-1){
         const dt=this.lastDraw?clamp((now-this.lastDraw)/1000,0,.2):1/fps;
         this.lastDraw=now;
         this.time+=this.active?dt:0;
-        this.peak*=Math.exp(-dt/0.28);
-        this.secondary*=Math.exp(-dt/.43);
-        this.envelope+=(this.level-this.envelope)*(1-Math.exp(-dt/(this.level>this.envelope?.5:1.55)));
+        const at=performance.now()/1000;
+        // Evaluate continuous rhythmic pulse curves at *render* time, not
+        // only at the 8-14 Hz Android sample rate. No abrupt bass/mid jumps.
+        const kickWave=evaluatePulses(this.beatEvents,at,.11,.41);
+        const chordWave=evaluatePulses(this.midEvents,at,.16,.51);
+        // Even irregular Android capture times must produce a gentle visual
+        // velocity. The second pole is frame-rate independent and avoids a
+        // one-frame flare when an onset arrives between two render frames.
+        this.peak+=(kickWave-this.peak)*(1-Math.exp(-dt/(kickWave>this.peak?.070:.13)));
+        this.secondary+=(chordWave-this.secondary)*(1-Math.exp(-dt/(chordWave>this.secondary?.090:.15)));
+        this.envelope+=(this.level-this.envelope)*(1-Math.exp(-dt/(this.level>this.envelope?.62:1.75)));
         for(let i=0;i<5;i++)for(let c=0;c<3;c++)
           this.palette[i][c]+=(this.targetPalette[i][c]-this.palette[i][c])*clamp(dt*1.7);
         this.renderFrame(this.time);
@@ -234,9 +279,9 @@
       gl.uniform1f(this.loc.uBeat,this.active?this.peak:0);
       gl.uniform1f(this.loc.uMid,this.active?this.secondary:0);
       gl.uniform1f(this.loc.uGrain,this.savePower?0:.26);
-      const colors=new Float32Array(15);
-      for(let i=0;i<5;i++)colors.set(this.palette[i],i*3);
-      gl.uniform3fv(this.loc.colors,colors);
+      if(!this.colorBuffer)this.colorBuffer=new Float32Array(15);
+      for(let i=0;i<5;i++)this.colorBuffer.set(this.palette[i],i*3);
+      gl.uniform3fv(this.loc.colors,this.colorBuffer);
       gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
     }
   }
