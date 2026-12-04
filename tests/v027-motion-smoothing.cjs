@@ -6,8 +6,8 @@ const root=path.join(__dirname,'..');
 const shader=fs.readFileSync(path.join(root,'app/src/main/assets/liquid-gradient.js'),'utf8');
 const gradle=fs.readFileSync(path.join(root,'app/build.gradle.kts'),'utf8');
 const wf=fs.readFileSync(path.join(root,'.github/workflows/build-apk.yml'),'utf8');
-assert(gradle.includes('versionCode = 27')&&gradle.includes('0.27.0-beta1'));
-assert(wf.includes('TheGathering-v0.27-beta1-APK'));
+assert(gradle.includes('versionCode = 28')&&gradle.includes('0.28.0-beta1'));
+assert(wf.includes('TheGathering-v0.28-beta1-APK'));
 assert(shader.includes('const fps=this.savePower?10:30'));
 assert(shader.includes('float n=hash21(gl_FragCoord.xy);'));
 assert(!shader.includes('hash21(gl_FragCoord.xy+floor(t*5.))'));
@@ -82,3 +82,13 @@ engine.setActive(false);
 assert(!engine.running,'Pause must stop GPU loop');
 console.log('PASS v0.27: smooth onset, release, mid-band attack, stable energy, 30/10 FPS, pause, original shader preserved',
  {normalFrames,saverFrames,peak:Math.max(...rise).toFixed(2),maxStep:Math.max(...deltas).toFixed(2)});
+
+engine.setTuning({bass:2,mid:.5,pulse:.5,attack:1.5,decay:2,motion:.5,brightness:.7});
+assert.equal(engine.tuning.bass,2);
+assert.equal(engine.tuning.attack,1.5);
+assert.equal(canvas.style.opacity,'0.7');
+engine.setTuning({bass:99,mid:0});
+assert.equal(engine.tuning.bass,2);assert.equal(engine.tuning.mid,.25);
+engine.setTuning({bass:1,mid:1,pulse:1,attack:1,decay:1,motion:1,brightness:1});
+assert.equal(canvas.style.opacity,'1');assert.equal(canvas.style.filter,'none');
+console.log('PASS v0.28 tuning bounds and reset');

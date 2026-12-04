@@ -1054,6 +1054,21 @@ html.liquid-shader-ready .screen>.ambient-layer.visible{opacity:0!important;}
 html.liquid-shader-ready .stack::before{opacity:0!important;display:none!important;animation:none!important;}
 html.liquid-shader-ready #liquidGradient{display:block;position:absolute;inset:0;pointer-events:none;z-index:0;}
 html.liquid-shader-ready .screen{background:#16121c!important;}
+
+/* v0.28: translucent rail and readable transport */
+.timeline,html.modern-timeline .timeline{background:linear-gradient(145deg,#fff8eb14,#ffffff06 55%,#ffffff0b)!important;border-color:#fff3da88!important;box-shadow:inset 0 1px 2px #ffffff65,0 3px 12px #0002!important;backdrop-filter:blur(4px) saturate(1.12)!important;-webkit-backdrop-filter:blur(4px) saturate(1.12)!important;}
+.timeline-static-fill{background:linear-gradient(90deg,#ffdfb866,#fff0d68c)!important;box-shadow:0 0 8px #fff0d64d!important;}
+.timeline-glass-shine{background:linear-gradient(174deg,#fff6e632,transparent 65%)!important;}
+.play,html.modern-timeline .play{color:#fff4e8d9!important;}
+html:not(.modern-timeline) .play{left:15%!important;}
+html:not(.modern-timeline) .play .tg-transport-icon{width:55%!important;height:55%!important;}
+@media (orientation:landscape) and (max-height:560px){html:not(.modern-timeline) .play{left:7%!important;}}
+.song-artist,.times{color:#fff4e8!important;text-shadow:0 1px 3px #110c0a99!important;}
+html.lite-motion .timeline{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
+.rhythm-tuning{margin:18px 0;padding:16px;border:1px solid #fff2df30;border-radius:22px;background:#ffffff0b;}
+.rhythm-tuning h3{margin:0 0 8px;font-size:17px;}.rhythm-tuning p{font-size:12px;line-height:1.5;color:#e3d3c4;}
+.rhythm-control{display:block;margin:16px 0;}.rhythm-control span{display:flex;justify-content:space-between;font-size:13px;}.rhythm-control input{width:100%;margin:8px 0 0;accent-color:#e8c5a4;touch-action:pan-y;}
+.rhythm-reset{width:100%;padding:12px;border:1px solid #fff2df55;border-radius:15px;background:#ffffff12;color:#fff4e8;}
 </style></head><body><main class="screen" id="screen">
 <div class="ambient-layer visible" id="ambientA" aria-hidden="true"></div>
 <div class="ambient-layer" id="ambientB" aria-hidden="true"></div>
@@ -1110,7 +1125,7 @@ html.liquid-shader-ready .screen{background:#16121c!important;}
   <div class="setting-row"><div><strong>Экономия энергии</strong></div><button id="powerSaverToggle" type="button" class="setting-switch" role="switch" aria-checked="false" aria-label="Экономия энергии"><span></span></button></div>
   <button id="systemEqualizer" type="button" class="settings-equalizer"><span><strong>Эквалайзер</strong></span><span class="settings-chevron" aria-hidden="true">›</span></button>
  </div>
- 
+ <div class="rhythm-tuning" id="rhythmTuning"><h3>Настройка ритма · тест</h3><p>100% — исходный эффект 0.27. Изменения сохраняются автоматически. Вернись в плеер, чтобы оценить результат.</p><label class="rhythm-control"><span>Чувствительность к басам<output id="rhythm-bass-value">100%</output></span><input type="range" id="rhythm-bass" min="25" max="200" step="5" value="100"></label><label class="rhythm-control"><span>Чувствительность к средним<output id="rhythm-mid-value">100%</output></span><input type="range" id="rhythm-mid" min="25" max="200" step="5" value="100"></label><label class="rhythm-control"><span>Сила пульсации<output id="rhythm-pulse-value">100%</output></span><input type="range" id="rhythm-pulse" min="25" max="200" step="5" value="100"></label><label class="rhythm-control"><span>Время нарастания<output id="rhythm-attack-value">100%</output></span><input type="range" id="rhythm-attack" min="25" max="200" step="5" value="100"></label><label class="rhythm-control"><span>Время затухания<output id="rhythm-decay-value">100%</output></span><input type="range" id="rhythm-decay" min="25" max="200" step="5" value="100"></label><label class="rhythm-control"><span>Скорость движения<output id="rhythm-motion-value">100%</output></span><input type="range" id="rhythm-motion" min="25" max="200" step="5" value="100"></label><label class="rhythm-control"><span>Яркость<output id="rhythm-brightness-value">100%</output></span><input type="range" id="rhythm-brightness" min="25" max="200" step="5" value="100"></label><button class="rhythm-reset" id="rhythmReset" type="button">Сбросить к версии 0.27</button></div>
 </section>
 <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
 <button class="nav-item active" type="button" data-tab="Плеер" aria-label="Плеер" title="Плеер"><svg class="tg-nav-icon" opacity=".8" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 179 199.19" fill="currentColor" aria-hidden="true"><ellipse cx="38.65" cy="99.6" rx="17.87" ry="65.57" />

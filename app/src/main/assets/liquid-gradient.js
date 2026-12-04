@@ -118,6 +118,7 @@
   }
   class LiquidGradient {
     constructor(screen){
+      this.tuning={bass:1,mid:1,pulse:1,attack:1,decay:1,motion:1,brightness:1};
       this.screen=screen;this.canvas=document.createElement('canvas');
       this.canvas.id='liquidGradient';this.canvas.setAttribute('aria-hidden','true');
       this.canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:block;';
@@ -198,6 +199,14 @@
         // baseline instantly here used to make the background snap.
       }
     }
+    setTuning(values){
+      for(const key of Object.keys(this.tuning)){
+        const v=Number(values[key]);
+        if(Number.isFinite(v))this.tuning[key]=clamp(v,.25,2);
+      }
+      this.canvas.style.opacity=String(Math.min(1,this.tuning.brightness));
+      this.canvas.style.filter=this.tuning.brightness>1?`brightness(${this.tuning.brightness})`:"none";
+    }
     ingest(level,bass,mids,highs){
       if(!this.active||!this.ready)return;
       const now=performance.now()/1000;
@@ -216,12 +225,12 @@
       this.midAverage+=(mi-this.midAverage)*(1-Math.exp(-dt/1.10));
       // A new hit starts a bell-like envelope at ZERO, rather than assigning
       // a discontinuous full-strength uBeat/uMid to the shader in one frame.
-      if(lo>bassBaseline+.065 && bassRise>.078 && now-this.lastBeat>.25){
+      if(lo>bassBaseline+.065/this.tuning.bass && bassRise>.078/this.tuning.bass && now-this.lastBeat>.25){
         this.lastBeat=now;
         this.beatEvents.push({at:now,strength:clamp(.24+(bassRise-.05)*2.65,.24,.89)});
         if(this.beatEvents.length>5)this.beatEvents.shift();
       }
-      if(mi>midBaseline+.075 && midRise>.10 && now-this.lastMid>.28){
+      if(mi>midBaseline+.075/this.tuning.mid && midRise>.10/this.tuning.mid && now-this.lastMid>.28){
         this.lastMid=now;
         this.midEvents.push({at:now,strength:clamp(.18+(midRise-.075)*1.55,.18,.65)});
         if(this.midEvents.length>5)this.midEvents.shift();
@@ -246,12 +255,12 @@
       if(!this.lastDraw||now-this.lastDraw>=(1000/fps)-1){
         const dt=this.lastDraw?clamp((now-this.lastDraw)/1000,0,.2):1/fps;
         this.lastDraw=now;
-        this.time+=this.active?dt:0;
+        this.time+=this.active?dt*this.tuning.motion:0;
         const at=performance.now()/1000;
         // Evaluate continuous rhythmic pulse curves at *render* time, not
         // only at the 8-14 Hz Android sample rate. No abrupt bass/mid jumps.
-        const kickWave=evaluatePulses(this.beatEvents,at,.11,.41);
-        const chordWave=evaluatePulses(this.midEvents,at,.16,.51);
+        const kickWave=evaluatePulses(this.beatEvents,at,.11*this.tuning.attack,.41*this.tuning.decay);
+        const chordWave=evaluatePulses(this.midEvents,at,.16*this.tuning.attack,.51*this.tuning.decay);
         // Even irregular Android capture times must produce a gentle visual
         // velocity. The second pole is frame-rate independent and avoids a
         // one-frame flare when an onset arrives between two render frames.
@@ -276,8 +285,8 @@
       gl.uniform1f(this.loc.uAspect,this.canvas.width/Math.max(1,this.canvas.height));
       gl.uniform1f(this.loc.uWarp,this.active?.53:.40);
       gl.uniform1f(this.loc.uEnergy,this.active?this.envelope:.13);
-      gl.uniform1f(this.loc.uBeat,this.active?this.peak:0);
-      gl.uniform1f(this.loc.uMid,this.active?this.secondary:0);
+      gl.uniform1f(this.loc.uBeat,this.active?clamp(this.peak*this.tuning.pulse):0);
+      gl.uniform1f(this.loc.uMid,this.active?clamp(this.secondary*this.tuning.pulse):0);
       gl.uniform1f(this.loc.uGrain,this.savePower?0:.26);
       if(!this.colorBuffer)this.colorBuffer=new Float32Array(15);
       for(let i=0;i<5;i++)this.colorBuffer.set(this.palette[i],i*3);

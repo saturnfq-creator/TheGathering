@@ -2537,6 +2537,19 @@ $('#classicTimelineToggle').onclick=()=>{
 };
 $('#trackButtonsToggle').onclick=()=>setTrackButtons(!trackButtonsEnabled);
 $('#reactiveGlowToggle').onclick=()=>setReactiveGlow(!reactiveGlow);
+const rhythmKeys=['bass','mid','pulse','attack','decay','motion','brightness'];
+const rhythmStorage='tg.rhythm.tuning.v1';
+let rhythmTuning=Object.fromEntries(rhythmKeys.map(k=>[k,1]));
+try{const saved=JSON.parse(localStorage.getItem(rhythmStorage)||'{}');for(const k of rhythmKeys){if(Number.isFinite(saved?.[k]))rhythmTuning[k]=Math.max(.25,Math.min(2,saved[k]));}}catch(_){}
+function applyRhythmTuning(){
+  liquidLight?.setTuning(rhythmTuning);
+  for(const k of rhythmKeys){const v=Math.round(rhythmTuning[k]*100);$('#rhythm-'+k).value=String(v);$('#rhythm-'+k+'-value').textContent=v+'%';}
+  try{localStorage.setItem(rhythmStorage,JSON.stringify(rhythmTuning));}catch(_){}
+}
+for(const k of rhythmKeys)$('#rhythm-'+k).addEventListener('input',e=>{rhythmTuning[k]=Number(e.target.value)/100;applyRhythmTuning();});
+$('#rhythmReset').onclick=()=>{rhythmTuning=Object.fromEntries(rhythmKeys.map(k=>[k,1]));applyRhythmTuning();};
+applyRhythmTuning();
+
 $('#powerSaverToggle').onclick=()=>setPowerSaver(!perfSaver);
 $('#powerSaverToggle').setAttribute('aria-checked',String(perfSaver));
 $('#systemEqualizer').onclick=()=>{
