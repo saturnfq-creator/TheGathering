@@ -17,6 +17,7 @@ const nodes = {};
 const get = s => nodes[s] ??= fake();
 const calls = [];
 const native = {
+  setSpectrumRate:hz=>calls.push(['setSpectrumRate',hz]),
   playQueue:(a,b)=>calls.push(['playQueue',a,b]),
   selectTrack:id=>calls.push(['selectTrack',id]),
   setPlaying:playing=>calls.push(['setPlaying',playing]),
@@ -200,3 +201,22 @@ assert(futureMethod.includes('player.replaceMediaItems('));
 assert(!futureMethod.includes('player.setMediaItems(')&&!futureMethod.includes('player.prepare('));
 assert(html.includes('id="libraryConfig"')&&html.includes('id="titleArtist"'));
 console.log('PASS v0.13: 1500 tracks, sorted grouping, atomic native Shuffle contract, two-line title');
+
+// v0.30 playback source is not the title of the track, and is cleared outside the chosen group.
+vm.runInContext(`
+  tracks=[{id:'one',title:'A',artist:'Band',album:'Record',albumId:'12',uri:'content://one',colors:DEFAULT_COLORS},
+  {id:'two',title:'B',artist:'Band',album:'Record',albumId:'12',uri:'content://two',colors:DEFAULT_COLORS},
+  {id:'three',title:'C',artist:'Other',album:'Other record',albumId:'13',uri:'content://three',colors:DEFAULT_COLORS}];
+  lookup=new Map(tracks.map(t=>[t.id,t]));order=['one','two','three'];current='one';
+  setPlaybackSource('album',track());
+`,sandbox);
+assert.equal(get('#device').textContent,'Альбом · Record');
+expr("current='two';updatePlaybackSource()");assert.equal(get('#device').textContent,'Альбом · Record');
+expr("current='three';updatePlaybackSource()");assert.equal(get('#device').textContent,'Очередь');
+expr("current='one';setPlaybackSource('artist',track())");assert.equal(get('#device').textContent,'Исполнитель · Band');
+expr("setPlaybackSource('queue')");assert.equal(get('#queueSourceCaption').textContent,'СЕЙЧАС ИГРАЕТ · Очередь');
+assert.equal(expr('rhythmTuning.rate'),60);calls.length=0;
+expr('rhythmTuning.rate=120;rhythmTuning.deadZone=.3;applyRhythmTuning()');assert.deepEqual(calls.at(-1),['setSpectrumRate',120]);
+assert.equal(get('#rhythm-deadZone-value').textContent,'30%');
+expr("$('#rhythmReset').onclick()");assert.equal(expr('rhythmTuning.deadZone'),0);assert.equal(expr('rhythmTuning.rate'),60);
+console.log('PASS v0.30: album/artist/queue source, rate bridge, dead-zone setting, reset');

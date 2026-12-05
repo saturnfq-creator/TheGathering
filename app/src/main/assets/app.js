@@ -79,12 +79,13 @@ function isPlayerActuallyVisible(){
     $('#settingsPanel')?.hidden !== false && !$('#overlay')?.classList.contains('open') &&
     !$('#libraryConfig')?.classList.contains('open') && !$('#trackMenu')?.classList.contains('open');
 }
-function resetReactiveLight(){
-  liquidLight?.resetAudio?.();
+function resetReactiveLight(preserveVisual=false){
+  liquidLight?.resetAudio?.(preserveVisual);
   lightTime=0;lightReady=0;lightFloor=.35;lightTop=.65;lightBody=.35;
-  lightEnergy=0;lightBeat=0;lightMid=0;
+  if(!preserveVisual){lightEnergy=0;lightBeat=0;lightMid=0;}
   lightBass={previous:0,average:0,noise:.03,last:-100};
   lightMids={previous:0,average:0,noise:.03,last:-100};
+  if(preserveVisual)return;
   lightPaint={energy:-1,beat:-1,mid:-1};
   if(beatLight){beatLight.style.opacity='0';beatLight.style.transform='translate3d(0,0,0) scale(.91)';}
   if(edgeLight){edgeLight.style.opacity='0';edgeLight.style.transform='translate3d(0,0,0) scale(.99)';}
@@ -132,18 +133,19 @@ function detectLightAttack(state,raw,now,dt,minimum,cooldown){
   state.noise+=(Math.abs(v-state.previous)-state.noise)*.07;
   state.previous=v;
   const significant=Math.max(minimum,state.noise*1.25);
+  if(v<rhythmTuning.deadZone)return 0;
   if(rise<=significant || now-state.last<cooldown || v<state.average+.065)return 0;
   state.last=now;
   return clamp01((rise-significant)*5.0 + (v-state.average-.065)*1.5);
 }
-// Samples arrive at ~8-14 Hz from the Android FFT/RMS analyser, only on the
+// Samples arrive at the selected target rate from Android FFT/RMS, only on the
 // visible playing screen. No DOM creation, no canvas or SVG filter per sample.
 window.nativeAudioSpectrum=(level,bass,mids,highs)=>{
   liquidLight?.ingest(level,bass,mids,highs);
   if(liquidLight?.ready)return; // Never repaint hidden legacy effects with active GPU shader.
   if(!reactiveGlow || !reactiveAvailable || !playing || !isPlayerActuallyVisible())return;
   const now=performance.now()/1000;
-  const dt=lightTime?Math.max(.035,Math.min(.24,now-lightTime)):.075;
+  const dt=lightTime?Math.max(.004,Math.min(.24,now-lightTime)):.075;
   lightTime=now;
   const value=clamp01(Number(level)||0);
   if(lightReady<9){
@@ -167,7 +169,7 @@ window.nativeAudioSpectrum=(level,bass,mids,highs)=>{
   const dynamic=Math.max(.12,lightTop-lightFloor);
   const relative=clamp01((lightBody-lightFloor-.018)/dynamic);
   const sustained=clamp01((lightBody-.31)*1.45);
-  const target=clamp01(relative*.66+sustained*.50);
+  const target=clamp01(relative*.66+sustained*.50)*(rhythmTuning.deadZone>0?clamp01((Math.max(+bass||0,+mids||0,+highs||0)-rhythmTuning.deadZone)/.08):1);
   const smoothTau=target>lightEnergy?.76:1.65;
   lightEnergy+=(target-lightEnergy)*(1-Math.exp(-dt/smoothTau));
   const muted=!!$('#stack')?.matches('.gesture-active,.is-sliding,.deck-mode,.depth-drag');
@@ -219,6 +221,23 @@ function persistHiddenTracks(){try{localStorage.setItem(HIDDEN_TRACKS_KEY,JSON.s
 let lookup = new Map(tracks.map(t => [String(t.id), t]));
 let order = tracks.map(t => String(t.id));
 let current = order[0];
+const SOURCE_KEY='tg.playback.source.v1';
+let playbackSource={kind:'queue',key:'',name:''};
+try{const saved=JSON.parse(localStorage.getItem(SOURCE_KEY)||'null');if(saved&&['album','artist'].includes(saved.kind)&&typeof saved.key==='string'&&typeof saved.name==='string')playbackSource=saved;}catch(_){}
+function setPlaybackSource(kind='queue',item=null){
+  playbackSource=kind==='album'&&item?{kind,key:albumKey(item),name:item.album||'Без альбома'}:
+    kind==='artist'&&item?{kind,key:artistName(item),name:artistName(item)}:{kind:'queue',key:'',name:''};
+  updatePlaybackSource();
+}
+function updatePlaybackSource(){
+  const t=track();
+  if(t && !String(t.id).startsWith('demo:') && ((playbackSource.kind==='album'&&albumKey(t)!==playbackSource.key)||(playbackSource.kind==='artist'&&artistName(t)!==playbackSource.key)))playbackSource={kind:'queue',key:'',name:''};
+  const label=playbackSource.kind==='album'?'Альбом · '+playbackSource.name:playbackSource.kind==='artist'?'Исполнитель · '+playbackSource.name:'Очередь';
+  $('#device').textContent=label;$('#device').setAttribute('title',label);
+  $('#queueSourceCaption').textContent='СЕЙЧАС ИГРАЕТ · '+label;
+  try{localStorage.setItem(SOURCE_KEY,JSON.stringify(playbackSource));}catch(_){}
+}
+
 let playing = false;
 let nativeQueueReady = false;
 let pendingNativeId = null;
@@ -382,6 +401,7 @@ function updateTimes(now = performance.now()) {
   $('#timelineStaticFill').style.transform='scaleX('+progress.toFixed(5)+')';
 }
 function updatePlayerChrome(deferOverflow=false) {
+  updatePlaybackSource();
   const t = track();if (!t) return;
   const label = $('#titleInner');
   label.textContent = t.title;
@@ -502,15 +522,17 @@ function paintCoverAura(id,requestPalette=true) {
   const a=vividAlbumColor(colors[0])+'c9',b=vividAlbumColor(colors[1])+'bd';
   if(stack.style.getPropertyValue('--aura-a')!==a)stack.style.setProperty('--aura-a',a);
   if(stack.style.getPropertyValue('--aura-b')!==b)stack.style.setProperty('--aura-b',b);
-  paintAmbientLight(colors);
+  if(!native?.requestCoverPalette || !item?.coverUri || paletteCache.has(id) || !ambientColors)paintAmbientLight(colors);
   // Reset the onset detector on actual song changes, not on deck browsing.
-  if(lastBeatTrack!==id){lastBeatTrack=id;resetReactiveLight();}
+  if(lastBeatTrack!==id){lastBeatTrack=id;resetReactiveLight(true);}
   // Native samples a tiny cover in a background thread, once per ID.
   if(requestPalette && native?.requestCoverPalette && item?.coverUri &&
      (!lowPowerDevice || String(id)===String(current)) && !requestedPalettes.has(String(id))){
     if(requestedPalettes.size>120)requestedPalettes.clear();
     requestedPalettes.add(String(id));
     native.requestCoverPalette(String(id),String(item.coverUri));
+    // Missing embedded artwork must eventually use the normal fallback.
+    setTimeout(()=>{if(!paletteCache.has(id)){paletteCache.set(id,colors);if(String(current)===id)paintAmbientLight(colors);}},900);
   }
 }
 window.nativeCoverPalette=(id,a,b)=>{
@@ -1034,6 +1056,7 @@ function choose(id, direction = 1, fromNative = false, options = {}) {
     playerState = null;
   }
   const t = track();
+  if(options.source)setPlaybackSource(options.source,t);else updatePlaybackSource();
   if (!fromNative) {
     if (t.uri && native) {
       pendingNativeId = id;
@@ -1292,6 +1315,7 @@ function playEntireAlbum(ids) {
   const rest=order.filter(id=>!unique.includes(id));
   order=[...unique,...rest];
   current=unique[0];currentPosition=0;lastNativeStamp=0;playerState=null;pendingSeek=null;
+  setPlaybackSource('album',track());
   pendingNativeId=String(current);
   stackMarkup();
   updatePlay();
@@ -1940,6 +1964,7 @@ function nativePlaybackState(state) {
       // four-image snapshot while the user is swiping.
       if(!deckMode && direction===0 && oldAlbum && incomingAlbum && oldAlbum!==incomingAlbum)crossfadeAlbumScene();
       current = itemId;
+      updatePlaybackSource();
       currentPosition = 0;
       playerState = null;
       pendingSeek=null;
@@ -2084,7 +2109,7 @@ function libraryRow(t) {
     if(suppressLongClickId===String(t.id)){suppressLongClickId=null;return;}
     if(selectingTracks){toggleTrackSelection(t.id);return;}
     if(hiddenView)return;
-    choose(t.id,1);
+    choose(t.id,1,false,{source:activeAlbumKey?'album':activeArtistKey?'artist':'queue'});
   };
   const menu=document.createElement('button');menu.className='lib-more';menu.type='button';
   menu.setAttribute('aria-label','Действия с треком '+t.title);menu.textContent='⋮';
@@ -2462,7 +2487,7 @@ function closeTrackMenu(){
 $('#menuClose').onclick=closeTrackMenu;
 $('#trackMenu').addEventListener('click',e=>{if(e.target===$('#trackMenu'))closeTrackMenu();});
 $('#menuPlayNext').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)putNext(id);};
-$('#menuPlayNow').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)choose(id,1);};
+$('#menuPlayNow').onclick=()=>{const id=trackMenuId;closeTrackMenu();if(id)choose(id,1,false,{source:activeAlbumKey?'album':activeArtistKey?'artist':'queue'});};
 function currentNavTab(){
   if(!$('#settingsPanel').hidden)return 'Настройки';
   if($('#libraryPanel').classList.contains('open'))return 'Библиотека';
@@ -2544,15 +2569,24 @@ $('#trackButtonsToggle').onclick=()=>setTrackButtons(!trackButtonsEnabled);
 $('#reactiveGlowToggle').onclick=()=>setReactiveGlow(!reactiveGlow);
 const rhythmKeys=['bass','mid','drums','pulse','attack','decay','motion','brightness'];
 const rhythmStorage='tg.rhythm.tuning.v1';
-let rhythmTuning=Object.fromEntries(rhythmKeys.map(k=>[k,1]));
-try{const saved=JSON.parse(localStorage.getItem(rhythmStorage)||'{}');for(const k of rhythmKeys){if(Number.isFinite(saved?.[k]))rhythmTuning[k]=Math.max(k==='drums'?0:.25,Math.min(2,saved[k]));}}catch(_){}
+const rhythmRates=[24,30,60,120];
+const rhythmDefaults=()=>({...Object.fromEntries(rhythmKeys.map(k=>[k,1])),deadZone:0,rate:60});
+let rhythmTuning=rhythmDefaults();
+try{const saved=JSON.parse(localStorage.getItem(rhythmStorage)||'{}');for(const k of rhythmKeys){if(Number.isFinite(saved?.[k]))rhythmTuning[k]=Math.max(k==='drums'?0:.25,Math.min(2,saved[k]));}
+ if(Number.isFinite(saved?.deadZone))rhythmTuning.deadZone=Math.max(0,Math.min(.95,saved.deadZone));
+ if(rhythmRates.includes(saved?.rate))rhythmTuning.rate=saved.rate;
+}catch(_){}
+let sentSpectrumRate=null;
 function applyRhythmTuning(){
   liquidLight?.setTuning(rhythmTuning);
-  for(const k of rhythmKeys){const v=Math.round(rhythmTuning[k]*100);$('#rhythm-'+k).value=String(v);$('#rhythm-'+k+'-value').textContent=v+'%';}
+  for(const k of [...rhythmKeys,'deadZone']){const v=Math.round(rhythmTuning[k]*100);$('#rhythm-'+k).value=String(v);$('#rhythm-'+k+'-value').textContent=v+'%';}
+  $('#rhythm-rate').value=String(rhythmTuning.rate);
+  if(sentSpectrumRate!==rhythmTuning.rate){sentSpectrumRate=rhythmTuning.rate;native?.setSpectrumRate?.(rhythmTuning.rate);}
   try{localStorage.setItem(rhythmStorage,JSON.stringify(rhythmTuning));}catch(_){}
 }
-for(const k of rhythmKeys)$('#rhythm-'+k).addEventListener('input',e=>{rhythmTuning[k]=Number(e.target.value)/100;applyRhythmTuning();});
-$('#rhythmReset').onclick=()=>{rhythmTuning=Object.fromEntries(rhythmKeys.map(k=>[k,1]));applyRhythmTuning();};
+for(const k of [...rhythmKeys,'deadZone'])$('#rhythm-'+k).addEventListener('input',e=>{rhythmTuning[k]=Number(e.target.value)/100;applyRhythmTuning();});
+$('#rhythm-rate').addEventListener('change',e=>{const rate=Number(e.target.value);if(rhythmRates.includes(rate)){rhythmTuning.rate=rate;applyRhythmTuning();}});
+$('#rhythmReset').onclick=()=>{rhythmTuning=rhythmDefaults();applyRhythmTuning();};
 applyRhythmTuning();
 
 $('#powerSaverToggle').onclick=()=>setPowerSaver(!perfSaver);

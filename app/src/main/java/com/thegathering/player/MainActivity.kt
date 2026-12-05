@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -50,7 +51,11 @@ class MainActivity : ComponentActivity() {
     private var libraryScanRunning = false
     private var reactiveRequested = false
     private var reactiveMeterVisible = true
-    private var meterNoDataSamples = 0
+    private var meterNoDataSince = 0L
+    private var spectrumRate = 60
+    private var spectrumNextAt = 0.0
+    private var spectrumJsPending = false
+    private var spectrumPendingSince = 0L
     private val meterPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -70,25 +75,43 @@ class MainActivity : ComponentActivity() {
                 // No capture work while buffering or paused. Media3 may keep
                 // playWhenReady=true even when the decoder is not producing audio.
                 if(controller?.isPlaying != true) {
-                    meterNoDataSamples = 0
+                    meterNoDataSince = 0L
+                    spectrumNextAt = 0.0
                     main.postDelayed(this, 350L)
                     return
                 }
                 val spectrum = PlaybackService.readSpectrum()
                 if(spectrum != null && spectrum.level.isFinite()) {
-                    meterNoDataSamples = 0
+                    meterNoDataSince = 0L
                     // Transmit four bounded numbers, never FFT arrays.
-                    evaluate("window.nativeAudioSpectrum(${spectrum.level},${spectrum.bass},${spectrum.mids},${spectrum.highs})")
-                } else if(++meterNoDataSamples >= 20) {
-                    // Visualizer unavailable on this device or audio session:
-                    // don't leave a useless sampling loop running indefinitely.
-                    reactiveRequested = false
-                    meterNoDataSamples = 0
-                    PlaybackService.enableLevelMeter(false)
-                    evaluate("window.nativeReactiveStatus(false, 'Аудиовизуализация недоступна на этом устройстве')")
-                    return
+                    // Do not queue an unlimited number of WebView evaluations if the renderer is busy.
+                    val now = SystemClock.uptimeMillis()
+                    if (pageReady && (!spectrumJsPending || now - spectrumPendingSince > 1000L)) {
+                        spectrumJsPending = true
+                        spectrumPendingSince = now
+                        webView.evaluateJavascript("window.nativeAudioSpectrum(${spectrum.level},${spectrum.bass},${spectrum.mids},${spectrum.highs})") {
+                            if (spectrumPendingSince == now) spectrumJsPending = false
+                        }
+                    }
+                } else {
+                    val now = SystemClock.uptimeMillis()
+                    if (meterNoDataSince == 0L) meterNoDataSince = now
+                    if (now - meterNoDataSince >= 1500L) {
+                        // Visualizer unavailable on this device or audio session.
+                        reactiveRequested = false
+                        meterNoDataSince = 0L
+                        PlaybackService.enableLevelMeter(false)
+                        evaluate("window.nativeReactiveStatus(false, 'Аудиовизуализация недоступна на этом устройстве')")
+                        return
+                    }
                 }
-                main.postDelayed(this, if (isLowMemoryDevice()) 95L else 48L) // 10-21 Hz; capture short bass onsets while visible
+                // Fractional period avoids rounding 60 Hz to 58.8 Hz or 62.5 Hz.
+                // Skip missed deadlines instead of running bursts to catch up.
+                val now = SystemClock.uptimeMillis().toDouble()
+                val period = 1000.0 / spectrumRate
+                if (spectrumNextAt <= now - period || spectrumNextAt > now + period) spectrumNextAt = now
+                spectrumNextAt += period
+                main.postAtTime(this, kotlin.math.ceil(spectrumNextAt).toLong())
             }
         }
     }
@@ -134,6 +157,8 @@ class MainActivity : ComponentActivity() {
 
     private fun createWebView() {
         pageReady = false
+        spectrumJsPending = false
+        spectrumPendingSince = 0L
         webView = WebView(this).apply {
             setBackgroundColor(Color.rgb(25, 22, 20))
             settings.javaScriptEnabled = true
@@ -316,9 +341,23 @@ class MainActivity : ComponentActivity() {
     inner class AndroidBridge {
         @JavascriptInterface fun isLowRamDevice(): Boolean = isLowMemoryDevice()
 
+        @JavascriptInterface fun setSpectrumRate(hz: Int) {
+            main.post {
+                val rate = if (hz in listOf(24, 30, 60, 120)) hz else 60
+                if (spectrumRate != rate) {
+                    spectrumRate = rate
+                    spectrumNextAt = 0.0
+                    main.removeCallbacks(levelProgress)
+                    if (reactiveRequested && foreground && reactiveMeterVisible) main.post(levelProgress)
+                }
+            }
+        }
+
         @JavascriptInterface fun setReactiveMeterVisible(visible: Boolean) {
             main.post {
                 reactiveMeterVisible = visible
+                spectrumNextAt = 0.0
+                meterNoDataSince = 0L
                 main.removeCallbacks(levelProgress)
                 PlaybackService.enableLevelMeter(reactiveRequested && foreground && visible)
                 if (reactiveRequested && foreground && visible) main.post(levelProgress)

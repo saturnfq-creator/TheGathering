@@ -118,7 +118,7 @@
   }
   class LiquidGradient {
     constructor(screen){
-      this.tuning={bass:1,mid:1,drums:1,pulse:1,attack:1,decay:1,motion:1,brightness:1};
+      this.tuning={bass:1,mid:1,drums:1,pulse:1,attack:1,decay:1,motion:1,brightness:1,deadZone:0};
       this.screen=screen;this.canvas=document.createElement('canvas');
       this.canvas.id='liquidGradient';this.canvas.setAttribute('aria-hidden','true');
       this.canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;display:block;';
@@ -126,7 +126,7 @@
       screen.insertBefore(this.canvas,screen.firstChild);
       this.gl=null;this.ready=false;this.running=false;this.visible=true;this.active=false;
       this.savePower=false;this.lastDraw=0;this.lastInput=0;this.frame=0;this.time=0;
-      this.level=0;this.peak=0;this.envelope=0;this.secondary=0;
+      this.level=0;this.peak=0;this.envelope=.13;this.secondary=0;
       this.lowAverage=.16;this.midAverage=.14;this.loudSlow=.2;
       this.prevBass=0;this.prevMid=0;this.lastBeat=0;this.lastMid=0;
       // Small, allocation-free-per-frame rhythmic event queues. Smooth wave
@@ -165,9 +165,10 @@
         });
       }
     }
-    resetAudio(){
-      this.level=0;this.peak=0;this.secondary=0;this.envelope=0;
-      this.lowAverage=.16;this.midAverage=.14;this.loudSlow=.2;
+    resetAudio(preserveVisual=false){
+      if(!preserveVisual){this.level=0;this.peak=0;this.secondary=0;this.envelope=0;}
+      this.primeNext=preserveVisual;
+      this.lowAverage=.16;this.midAverage=.14;if(!preserveVisual)this.loudSlow=.2;
       this.prevBass=0;this.prevMid=0;this.lastInput=0;
       this.lastBeat=0;this.lastMid=0;
       this.beatEvents.length=0;this.midEvents.length=0;this.drumEvents.length=0;this.prevHigh=0;this.highAverage=.12;this.lastDrum=0;
@@ -202,7 +203,7 @@
     setTuning(values){
       for(const key of Object.keys(this.tuning)){
         const v=Number(values[key]);
-        if(Number.isFinite(v))this.tuning[key]=clamp(v,key==='drums'?0:.25,2);
+        if(Number.isFinite(v))this.tuning[key]=clamp(v,key==='drums'||key==='deadZone'?0:.25,key==='deadZone'?.95:2);
       }
       this.canvas.style.opacity=String(Math.min(1,this.tuning.brightness));
       this.canvas.style.filter=this.tuning.brightness>1?`brightness(${this.tuning.brightness})`:"none";
@@ -210,14 +211,20 @@
     ingest(level,bass,mids,highs){
       if(!this.active||!this.ready)return;
       const now=performance.now()/1000;
-      const dt=this.lastInput?clamp(now-this.lastInput,.025,.22):.08;
+      const dt=this.lastInput?clamp(now-this.lastInput,.004,.22):.08;
       this.lastInput=now;
-      const loud=clamp(+level||0),lo=clamp(+bass||0),mi=clamp(+mids||0);
+      const loud=clamp(+level||0),lo=clamp(+bass||0),mi=clamp(+mids||0),hi=clamp(+highs||0);
+      if(this.primeNext){
+        this.primeNext=false;this.prevBass=lo;this.prevMid=mi;this.prevHigh=hi;
+        this.lowAverage=lo;this.midAverage=mi;this.highAverage=hi;
+        this.lastBeat=now;this.lastMid=now;this.lastDrum=now;
+      }
+      const gate=this.tuning.deadZone;
       // Slow musical phrase envelope: the chorus remains brighter than verse,
       // but never snaps to the instantaneous compressor/RMS fluctuation.
       const loudTau=loud>this.loudSlow?.65:1.75;
       this.loudSlow+=(loud-this.loudSlow)*(1-Math.exp(-dt/loudTau));
-      this.level=clamp((this.loudSlow-.13)*1.62);
+      this.level=clamp((this.loudSlow-.13)*1.62) * (gate>0?clamp((Math.max(lo,mi,hi)-gate)/.08):1);
       const bassRise=Math.max(0,lo-this.prevBass);
       const midRise=Math.max(0,mi-this.prevMid);
       const bassBaseline=this.lowAverage,midBaseline=this.midAverage;
@@ -225,19 +232,19 @@
       this.midAverage+=(mi-this.midAverage)*(1-Math.exp(-dt/1.10));
       // A new hit starts a bell-like envelope at ZERO, rather than assigning
       // a discontinuous full-strength uBeat/uMid to the shader in one frame.
-      if(lo>bassBaseline+.065/this.tuning.bass && bassRise>.078/this.tuning.bass && now-this.lastBeat>.25){
+      if(lo>=gate && lo>bassBaseline+.065/this.tuning.bass && bassRise>.078/this.tuning.bass && now-this.lastBeat>.25){
         this.lastBeat=now;
         this.beatEvents.push({at:now,strength:clamp(.24+(bassRise-.05)*2.65,.24,.89)});
         if(this.beatEvents.length>5)this.beatEvents.shift();
       }
-      if(mi>midBaseline+.075/this.tuning.mid && midRise>.10/this.tuning.mid && now-this.lastMid>.28){
+      if(mi>=gate && mi>midBaseline+.075/this.tuning.mid && midRise>.10/this.tuning.mid && now-this.lastMid>.28){
         this.lastMid=now;
         this.midEvents.push({at:now,strength:clamp(.18+(midRise-.075)*1.55,.18,.65)});
         if(this.midEvents.length>5)this.midEvents.shift();
       }
-      const hi=clamp(+highs||0),highRise=Math.max(0,hi-this.prevHigh);
+      const highRise=Math.max(0,hi-this.prevHigh);
       const sensitivity=this.tuning.drums;
-      if(sensitivity>0 && hi>this.highAverage+.09/sensitivity && highRise>.10/sensitivity && now-this.lastDrum>.16){
+      if(sensitivity>0 && hi>=gate && hi>this.highAverage+.09/sensitivity && highRise>.10/sensitivity && now-this.lastDrum>.16){
         this.lastDrum=now;
         this.drumEvents.push({at:now,strength:clamp(highRise*1.3,.12,.65)});
         if(this.drumEvents.length>5)this.drumEvents.shift();
@@ -264,6 +271,7 @@
         const dt=this.lastDraw?clamp((now-this.lastDraw)/1000,0,.2):1/fps;
         this.lastDraw=now;
         this.time+=this.active?dt*this.tuning.motion:0;
+        this.warp=(this.warp??.40)+((this.active?.53:.40)-(this.warp??.40))*(1-Math.exp(-dt/.45));
         const at=performance.now()/1000;
         // Evaluate continuous rhythmic pulse curves at *render* time, not
         // only at the 8-14 Hz Android sample rate. No abrupt bass/mid jumps.
@@ -291,10 +299,10 @@
       gl.useProgram(this.program);
       gl.uniform1f(this.loc.uTime,time);
       gl.uniform1f(this.loc.uAspect,this.canvas.width/Math.max(1,this.canvas.height));
-      gl.uniform1f(this.loc.uWarp,this.active?.53:.40);
-      gl.uniform1f(this.loc.uEnergy,this.active?this.envelope:.13);
-      gl.uniform1f(this.loc.uBeat,this.active?clamp(this.peak*this.tuning.pulse):0);
-      gl.uniform1f(this.loc.uMid,this.active?clamp(this.secondary*this.tuning.pulse):0);
+      gl.uniform1f(this.loc.uWarp,this.warp??.40);
+      gl.uniform1f(this.loc.uEnergy,this.envelope);
+      gl.uniform1f(this.loc.uBeat,clamp(this.peak*this.tuning.pulse));
+      gl.uniform1f(this.loc.uMid,clamp(this.secondary*this.tuning.pulse));
       gl.uniform1f(this.loc.uGrain,this.savePower?0:.26);
       if(!this.colorBuffer)this.colorBuffer=new Float32Array(15);
       for(let i=0;i<5;i++)this.colorBuffer.set(this.palette[i],i*3);

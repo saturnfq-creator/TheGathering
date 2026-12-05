@@ -11,8 +11,8 @@ android {
         applicationId = "com.thegathering.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.29.0-beta1"
+        versionCode = 30
+        versionName = "0.30.0-beta1"
     }
 
     compileOptions {

@@ -76,7 +76,7 @@ class PlaybackService : MediaSessionService() {
     }
     /** Returns spectral energy by band alongside RMS/peak loudness.
      * FFT bins: k*Fs/N; real & imaginary components at 2*k,2*k+1.
-     * Sampled at 10–21 Hz, only when player screen is visible and music plays.
+     * Sampled at a user-selected target rate, only when player screen is visible and music plays.
      * No sample buffers are copied to JavaScript or retained as recordings.
      */
     private fun sampleSpectrum(): SpectrumFrame? {
